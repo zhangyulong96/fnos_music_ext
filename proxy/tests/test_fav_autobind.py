@@ -190,6 +190,39 @@ def test_scenario2_fav_autobind_enabled_registers_task(monkeypatch):
     assert recorded == [FAKE_KUWO1]
 
 
+def test_fav_during_tee_stream_defers_download_until_stream_released(monkeypatch):
+    """场景 2b：边听边存关闭但整轨临时流占着 _tee_active 时收藏，不丢下载任务；
+    流释放（客户端切歌关闭）后补注册后台整轨下载。"""
+    from starlette.requests import Request
+
+    monkeypatch.setitem(CONF, "fav_auto_bind", True)
+    monkeypatch.setitem(CONF, "tee_save_enabled", False)
+    monkeypatch.setitem(CONF, "tee_save_by_user", False)
+    monkeypatch.setattr(appmod, "find_cache_file", lambda guid: None)
+    recorded = []
+
+    async def fake_download(guid, headers, **_kwargs):
+        recorded.append(guid)
+
+    monkeypatch.setattr(appmod, "_full_fetch_download", fake_download)
+    appmod._fav_deferred_tasks.clear()
+    appmod._tee_active[FAKE_KUWO1] = 1
+
+    async def scenario():
+        appmod._register_fav_autobind(Request({"type": "http", "headers": []}), FAKE_KUWO1, "user-a")
+        assert recorded == []
+        appmod._tee_active.pop(FAKE_KUWO1, None)
+        for _ in range(30):
+            if recorded:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.gather(*appmod._full_fetch_tasks.values())
+
+    asyncio.run(scenario())
+    assert recorded == [FAKE_KUWO1]
+    assert FAKE_KUWO1 not in appmod._fav_deferred_tasks
+
+
 def test_scenario3_fav_autobind_skips_when_cached(monkeypatch):
     """场景 3：开关开启且本地已有缓存文件（monkeypatch find_cache_file 返回路径）时不重复注册。"""
     monkeypatch.setitem(CONF, "fav_auto_bind", True)

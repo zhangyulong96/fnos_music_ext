@@ -448,6 +448,9 @@ def info(id: str = Query(..., min_length=1)):
         lyric = ms.lyric_for(item)
         with _LOCK:
             _LYRICS[id] = (time.time(), lyric)
+    # 持久化缓存里可能还留着旧版裸秒时间戳（[12.96]），输出前统一纠正，
+    # 否则重建容器后仍会返回客户端无法滚动的纯文本歌词。
+    lyric = ms.normalize_lrc_timestamps(lyric)
     pub = _public(item)
     if not pub.get("title") or not pub.get("artist"):
         _enrich_item(item, lyric)

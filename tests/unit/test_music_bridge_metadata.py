@@ -78,3 +78,64 @@ def test_lyric_header_does_not_overwrite_known_title(monkeypatch):
     info = bridge.info(id=sid)
     assert info["title"] == "正确标题"
     assert info["artist"] == ""
+
+
+def test_kuwo_lyric_timestamps_are_valid_lrc(monkeypatch):
+    """酷我裸秒 time 必须转成 [mm:ss.xx]，否则客户端把整首歌词当纯文本不能滚动。"""
+    monkeypatch.setattr(
+        bridge.ms,
+        "_kuwo_detail",
+        lambda rid: {"lrclist": [
+            {"time": "0.00", "lineLyric": "愿与愁 - 林俊杰"},
+            {"time": "1.83", "lineLyric": "词：小寒"},
+            {"time": "12.96", "lineLyric": "岁月在默数三四五六"},
+            {"time": "61.54", "lineLyric": "下一分钟"},
+        ]},
+    )
+    lyric = bridge.ms.lyric_for({"source": "kuwo", "id": "kuwo:270880103"})
+    assert lyric.splitlines() == [
+        "[00:00.00]愿与愁 - 林俊杰",
+        "[00:01.83]词：小寒",
+        "[00:12.96]岁月在默数三四五六",
+        "[01:01.54]下一分钟",
+    ]
+
+
+def test_kuwo_missing_lyric_falls_back_to_qq_lrc(monkeypatch):
+    """酷我 status=301 没有歌词时，用 QQ 音乐搜索同曲并回退标准 LRC。"""
+    ms = bridge.ms
+    monkeypatch.setattr(ms, "_QQ_LYRIC_CACHE", {})
+    monkeypatch.setattr(ms, "_kuwo_detail", lambda rid: {})
+
+    def fake_json(url, **kwargs):
+        if "client_search_cp" in url:
+            return {"data": {"song": {"list": [
+                {"songmid": "001auUcH4WQs2V", "songname": "恋人",
+                 "singer": [{"name": "李荣浩"}]},
+            ]}}}
+        if "fcg_query_lyric_new" in url:
+            return {"lyric": "[ti:恋人]\n[00:00.99]恋人 - 李荣浩\n[00:03.63]第一句"}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(ms, "_json", fake_json)
+    lyric = ms.lyric_for({
+        "source": "kuwo", "id": "kuwo:386305156",
+        "title": "恋人", "artist": "李荣浩",
+    })
+    assert "[00:00.99]恋人 - 李荣浩" in lyric
+    assert "[00:03.63]第一句" in lyric
+
+
+def test_qq_lyric_fallback_rejects_unrelated_song(monkeypatch):
+    ms = bridge.ms
+    monkeypatch.setattr(ms, "_QQ_LYRIC_CACHE", {})
+    monkeypatch.setattr(ms, "_kuwo_detail", lambda rid: {})
+    monkeypatch.setattr(ms, "_json", lambda url, **kw: (
+        {"data": {"song": {"list": [
+            {"songmid": "bad", "songname": "你的回答", "singer": [{"name": "TF_ING张子墨"}]},
+        ]}}}
+        if "client_search_cp" in url else (_ for _ in ()).throw(AssertionError(url))
+    ))
+    assert ms.lyric_for({
+        "source": "kuwo", "id": "kuwo:1", "title": "シンカ", "artist": "Ado",
+    }) == ""

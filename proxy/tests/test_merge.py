@@ -13,7 +13,18 @@ from proxy.app import (
     library_basename,
     remember_media_path,
     write_audio_tags,
+    normalize_lrc_timestamps,
 )
+
+
+def test_normalize_lrc_timestamps_converts_bare_seconds():
+    raw = "[0.00]愿与愁 - 林俊杰\n[12.96]岁月在默数\n[61.54]下一分钟\n[00:01.83]已有标准格式"
+    assert normalize_lrc_timestamps(raw).splitlines() == [
+        "[00:00.00]愿与愁 - 林俊杰",
+        "[00:12.96]岁月在默数",
+        "[01:01.54]下一分钟",
+        "[00:01.83]已有标准格式",
+    ]
 
 
 def _assert_playback_metadata_shape(data: dict, guid: str) -> None:

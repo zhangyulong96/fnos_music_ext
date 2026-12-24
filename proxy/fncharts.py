@@ -77,6 +77,7 @@ _BRIDGE = os.environ.get("FNMUSIC_FNCHARTS_BRIDGE", "http://127.0.0.1:8769")
 _QQ_MATCHED_MAP: dict[str, list[dict]] = {}
 _QQ_MATCH_TS_MAP: dict[str, float] = {}
 _QQ_WORKER_MAP: dict[str, threading.Thread] = {}
+_QQ_SEARCH_SLOTS = threading.Semaphore(24)
 _QQ_MATCHED: list[dict] = []  # 兼容旧引用
 _QQ_MATCH_TS = 0.0
 _QQ_WORKER: threading.Thread | None = None
@@ -85,6 +86,7 @@ QQPL_DIR = os.environ.get(
     "FNMUSIC_QQ_PLAYLIST_DIR",
     "/vol1/@appcenter/fnmusic-ext/repo/cache/qq_playlists",
 )
+QQ_CHARTS_DIR = os.path.join(os.path.dirname(QQPL_DIR), "qq_charts")
 _QQPL_WORKERS: dict[int, threading.Thread] = {}
 
 
@@ -171,7 +173,8 @@ def _qqpl_match_worker(pid: int, raw: list[dict]) -> None:
         if not kw:
             return None
         try:
-            r = httpx.get(_BRIDGE + "/search", params={"keyword": kw, "limit": 5}, timeout=5)
+            with _QQ_SEARCH_SLOTS:
+                r = httpx.get(_BRIDGE + "/search", params={"keyword": kw, "limit": 5}, timeout=5)
             items = (r.json().get("items") or []) if r.is_success else []
         except Exception:
             items = []
@@ -338,16 +341,47 @@ def _match_score(want: dict, cand: dict) -> float:
     return score
 
 
-def _qq_match_worker(raw: list[dict], name: str, cid: str) -> None:
-    from concurrent.futures import ThreadPoolExecutor
+def _qq_chart_path(cid: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", cid)
+    return os.path.join(QQ_CHARTS_DIR, safe + ".json")
+
+
+def _qq_chart_load(cid: str) -> dict | None:
+    try:
+        with open(_qq_chart_path(cid), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if isinstance(doc, dict) and isinstance(doc.get("matched"), list):
+            return doc
+    except Exception:
+        pass
+    return None
+
+
+def _qq_chart_store(cid: str, name: str, raw: list[dict], matched: list[dict]) -> None:
+    try:
+        os.makedirs(QQ_CHARTS_DIR, exist_ok=True)
+        path = _qq_chart_path(cid)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"ts": int(time.time()), "cid": cid, "name": name,
+                       "raw": raw, "matched": matched}, fh, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _qq_match_worker(raw: list[dict], name: str, cid: str,
+                     fallback: list[dict] | None = None) -> None:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     def one(song: dict):
         kw = f"{song.get('title') or ''} {song.get('artist') or ''}".strip()
         if not kw:
             return None
         try:
-            r = httpx.get(_BRIDGE + "/search",
-                          params={"keyword": kw, "limit": 5}, timeout=5)
+            with _QQ_SEARCH_SLOTS:
+                r = httpx.get(_BRIDGE + "/search",
+                              params={"keyword": kw, "limit": 5}, timeout=5)
             items = (r.json().get("items") or []) if r.is_success else []
         except Exception:
             items = []
@@ -361,15 +395,40 @@ def _qq_match_worker(raw: list[dict], name: str, cid: str) -> None:
             return item
         return None
 
+    previous = list(fallback or [])
+    result: list[dict] = []
     try:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            result = [x for x in pool.map(one, raw) if x]
+            futures = [pool.submit(one, song) for song in raw]
+            for fut in as_completed(futures):
+                try:
+                    item = fut.result()
+                except Exception:
+                    item = None
+                if not item:
+                    continue
+                result.append(item)
+                ordered = sorted(result, key=lambda c: int(c.get("chart_rank") or 0))
+                with _LOCK:
+                    _QQ_MATCHED_MAP[cid] = ordered
+                    _QQ_MATCH_TS_MAP[cid] = 0.0
     finally:
+        ordered = sorted(result, key=lambda c: int(c.get("chart_rank") or 0))
         with _LOCK:
-            _QQ_MATCHED_MAP[cid] = result
-            _QQ_MATCH_TS_MAP[cid] = time.time()
+            if ordered:
+                _QQ_MATCHED_MAP[cid] = ordered
+                _QQ_MATCH_TS_MAP[cid] = time.time()
+            elif previous:
+                # 刷新失败时保留上次榜单，5 分钟后再重试
+                _QQ_MATCHED_MAP[cid] = previous
+                _QQ_MATCH_TS_MAP[cid] = time.time() - _QQ_TTL + 300.0
+            else:
+                _QQ_MATCHED_MAP[cid] = []
+                _QQ_MATCH_TS_MAP[cid] = time.time()
             _QQ_WORKER_MAP.pop(cid, None)
-    _op_log("qq_chart_match_done", cid=cid, total=len(raw), matched=len(result),
+        if ordered:
+            _qq_chart_store(cid, name, raw, ordered)
+    _op_log("qq_chart_match_done", cid=cid, total=len(raw), matched=len(ordered),
             sources=sorted(_allowed_sources()))
 
 
@@ -385,16 +444,49 @@ def _qq_resolved(cid: str = "qq-hot") -> tuple[list[dict], str]:
             return list(matched), default_name
         if worker is not None and worker.is_alive():
             return list(matched), default_name
-    raw, name = _qq_hot(topid)
+    disk = _qq_chart_load(cid)
+    raw: list[dict] = []
+    name = default_name
+    fallback: list[dict] = list(matched)
+    if disk:
+        raw = disk.get("raw") or []
+        name = disk.get("name") or default_name
+        d_matched = disk.get("matched") or []
+        d_ts = float(disk.get("ts") or 0.0)
+        if d_matched:
+            if d_ts and now - d_ts < _QQ_TTL:
+                with _LOCK:
+                    _QQ_MATCHED_MAP[cid] = d_matched
+                    _QQ_MATCH_TS_MAP[cid] = d_ts
+                return list(d_matched), name
+            if not fallback:
+                fallback = list(d_matched)
+            with _LOCK:
+                _QQ_MATCHED_MAP[cid] = list(fallback)
+                _QQ_MATCH_TS_MAP[cid] = 0.0
     if not raw:
-        return [], name
+        raw, fetched_name = _qq_hot(topid)
+        if fetched_name:
+            name = fetched_name
+    if not raw:
+        return fallback, name
     with _LOCK:
-        _QQ_MATCHED_MAP[cid] = []
-        _QQ_MATCH_TS_MAP[cid] = now
-        t = threading.Thread(target=_qq_match_worker, args=(raw, name, cid), daemon=True)
-        _QQ_WORKER_MAP[cid] = t
-        t.start()
-    return [], name
+        worker = _QQ_WORKER_MAP.get(cid)
+        if worker is None or not worker.is_alive():
+            _QQ_MATCHED_MAP[cid] = list(fallback)
+            _QQ_MATCH_TS_MAP[cid] = 0.0
+            t = threading.Thread(target=_qq_match_worker,
+                                 args=(raw, name, cid, fallback), daemon=True)
+            _QQ_WORKER_MAP[cid] = t
+            t.start()
+        cur = list(_QQ_MATCHED_MAP.get(cid) or [])
+    return cur, name
+
+
+def qq_chart_busy(cid: str) -> bool:
+    with _LOCK:
+        worker = _QQ_WORKER_MAP.get(cid)
+        return bool(worker is not None and worker.is_alive())
 
 
 def tracks_for(chart_id: str, user_guid: str, db_path: str) -> tuple[list[dict], str]:

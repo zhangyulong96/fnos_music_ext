@@ -3560,11 +3560,27 @@ async def cache_lyrics_from_musicdl(musicdl_client: httpx.AsyncClient, guid: str
         return None
 
 
+_LRC_BARE_TIME_RE = re.compile(r"\[(\d+(?:\.\d+)?)\]")
+
+
+def normalize_lrc_timestamps(text: str) -> str:
+    """把裸秒标签（酷我 [12.96]）规范成标准 LRC [mm:ss.xx]；旧缓存读取时也自动纠正。"""
+    def _to_lrc(match: re.Match) -> str:
+        try:
+            total_cs = int(round(float(match.group(1)) * 100))
+        except (ValueError, OverflowError):
+            return match.group(0)
+        minutes, rest = divmod(total_cs, 6000)
+        return f"[{minutes:02d}:{rest // 100:02d}.{rest % 100:02d}]"
+
+    return _LRC_BARE_TIME_RE.sub(_to_lrc, text or "")
+
+
 async def resolve_online_lyric(request: Request, guid: str) -> str:
     """本地 .lrc 优先；没有再向源站要，拿到就落盘。"""
     cached = read_lyric_cache(guid)
     if cached:
-        return cached
+        return normalize_lrc_timestamps(cached)
 
     if not _source_enabled(guid):
         return ""
@@ -3580,7 +3596,7 @@ async def resolve_online_lyric(request: Request, guid: str) -> str:
                 if isinstance(res_data, dict) and res_data.get("ok") is not False:
                     l_data = res_data.get("data")
                     if isinstance(l_data, dict):
-                        lyric_text = str(l_data.get("lyric") or "").strip()
+                        lyric_text = normalize_lrc_timestamps(str(l_data.get("lyric") or "").strip())
                         if lyric_text:
                             info = await _online_info(request, guid)
                             await asyncio.to_thread(write_lyric_cache,
@@ -3595,7 +3611,7 @@ async def resolve_online_lyric(request: Request, guid: str) -> str:
         return ""
 
     data = await _online_info(request, guid)
-    text = str((data or {}).get("lyric") or "").strip()
+    text = normalize_lrc_timestamps(str((data or {}).get("lyric") or "").strip())
     if text:
         await asyncio.to_thread(write_lyric_cache,
             guid,
@@ -6011,7 +6027,7 @@ def build_lyric_list_payload(guid: str, lyric_text: str) -> dict:
 
     每条需有非空 content；source=2 表示 EXTERNAL_LRC（非内嵌，不强制 offset）。
     """
-    text = (lyric_text or "").strip()
+    text = normalize_lrc_timestamps((lyric_text or "").strip())
     if not text:
         return {"code": 0, "msg": "ok", "data": {"list": [], "preferred": ""}}
     lyric_guid = f"{guid}:lyric"
@@ -9748,6 +9764,7 @@ _FULL_FETCH_COOLDOWN_S = 1800.0
 _full_fetch_tasks: "dict[object, asyncio.Task]" = {}
 _full_fetch_failed: "dict[object, float]" = {}
 _ensure_user_save_tasks: "dict[object, asyncio.Task]" = {}
+_fav_deferred_tasks: "dict[str, asyncio.Task]" = {}
 
 # --- 损坏流防护（2026-09-29 实测）-----------------------------------------
 # kuwo 官方 CDN 的无损档交付不可解码字节（fLaC 头与 Content-Length 都正常，
@@ -9884,6 +9901,35 @@ def _register_background_fetch(request: Request, guid: str, gate_key: str,
                 if direct_target is not None else _full_fetch_download(guid, headers, task_key=task_key))
     _full_fetch_tasks[task_key] = asyncio.create_task(download)
     return True
+
+
+def _defer_background_fetch(request: Request, guid: str, gate_key: str) -> None:
+    """收藏命中在途整轨临时流且边听边存关闭时，等流释放后再补后台下载。
+
+    边听边存关闭时，客户端仍会打开整轨 part 并占着 _tee_active；收藏瞬间
+    直接注册会被"正在 tee"去重挡掉。整轨正常读完时 finish_save 会按 pending
+    收藏转正；但客户端拖动/切歌提前断开时 part 会被丢弃，必须在这里等
+    _tee_active 释放后补一次后台整轨下载。
+    """
+    existing = _fav_deferred_tasks.get(guid)
+    if existing is not None and not existing.done():
+        return
+    headers = copy_incoming_headers(request)
+
+    async def _wait_and_register() -> None:
+        try:
+            while guid in _tee_active:
+                await asyncio.sleep(0.2)
+            _register_background_fetch(_synth_request(headers), guid, gate_key)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Deferred background fetch failed for %s: %s", guid, type(exc).__name__)
+        finally:
+            if _fav_deferred_tasks.get(guid) is asyncio.current_task():
+                _fav_deferred_tasks.pop(guid, None)
+
+    _fav_deferred_tasks[guid] = asyncio.create_task(_wait_and_register())
 
 
 def _register_full_fetch(request: Request, guid: str) -> None:
@@ -10225,7 +10271,12 @@ def _register_fav_autobind(request: Request, guid: str, user_guid: str = "",
         else:
             _dispatch_official_binding(guid, headers, None)
         return
-    _register_background_fetch(request, guid, "fav_auto_bind")
+    if _register_background_fetch(request, guid, "fav_auto_bind"):
+        return
+    # 边听边存关闭时 _tee_active 也会被整轨临时流占用，此时直接注册会被去重
+    # 吞掉；收藏在播放中且客户端提前切歌时必须等流释放后补后台下载。
+    if not CONF.get("tee_save_enabled") and guid in _tee_active:
+        _defer_background_fetch(request, guid, "fav_auto_bind")
 
 
 async def _info_for_background_save(request: Request, guid: str, info: dict | None) -> dict:
@@ -13115,7 +13166,7 @@ async def lyric_list(request: Request, subpath: str = ""):
     if not is_online_guid(guid):
         return await forward_to_upstream(request, get_upstream_client(request.app))
 
-    lyric_text = await resolve_online_lyric(request, guid)
+    lyric_text = normalize_lrc_timestamps(await resolve_online_lyric(request, guid))
     return JSONResponse(content=disguise_client_json(build_lyric_list_payload(guid, lyric_text)))
 
 
@@ -13243,7 +13294,7 @@ async def track_metadata(request: Request, subpath: str = ""):
                     data.get("duration_s"), data.get("cover_url"), media=data,
                 )
     data = data or stub_online_info(guid)
-    cached_lyric = read_lyric_cache(guid)
+    cached_lyric = normalize_lrc_timestamps(read_lyric_cache(guid))
     if cached_lyric:
         data = {**data, "lyric": cached_lyric}
         if str(guid).startswith("online:"):
@@ -15672,10 +15723,10 @@ async def playlist_track_list(request: Request):
             objs = [build_online_track(it) for it in tracks]
             register_online_meta(objs)
         if str(fn_entry["id"]).startswith("qq-"):
-            for _ in range(10):
-                if len(objs) >= 10:
+            for _ in range(30):
+                if not fncharts.qq_chart_busy(fn_entry["id"]):
                     break
-                time.sleep(0.5)
+                await asyncio.sleep(0.5)
                 tracks, _name = fncharts.tracks_for(fn_entry["id"], user_guid, "")
                 objs = [build_online_track(it) for it in tracks]
                 register_online_meta(objs)

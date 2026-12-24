@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import html
 import re
 import threading
 import time
@@ -387,30 +388,135 @@ def _kuwo_detail(rid: str) -> dict:
     return {}
 
 
+_LRC_BARE_TIME_RE = re.compile(r"\[(\d+(?:\.\d+)?)\]")
+_QQ_LYRIC_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+_QQ_LYRIC_LOCK = threading.Lock()
+_QQ_LYRIC_TTL = 3600.0
+_QQ_LYRIC_EMPTY_TTL = 300.0
+
+
+def normalize_lrc_timestamps(text: str) -> str:
+    """酷我 lrclist 的 time 是裸秒数（[12.96]），转成标准 LRC [mm:ss.xx]。
+
+    否则客户端 LRC 解析器不认裸秒标签，整首歌词会被当成纯文本、无法滚动。
+    """
+    def _to_lrc(match: re.Match) -> str:
+        try:
+            total_cs = int(round(float(match.group(1)) * 100))
+        except (ValueError, OverflowError):
+            return match.group(0)
+        minutes, rest = divmod(total_cs, 6000)
+        return f"[{minutes:02d}:{rest // 100:02d}.{rest % 100:02d}]"
+
+    return _LRC_BARE_TIME_RE.sub(_to_lrc, text or "")
+
+
+def _match_key(text: str) -> str:
+    return re.sub(r"[\s\-_/、,，.。!！?？'\"“”‘’()（）\[\]【】&＆]+", "", str(text or "").lower())
+
+
+def _base_title(text: str) -> str:
+    return re.sub(r"[\(（\[【].*?[\)）\]】]", "", str(text or "")).strip()
+
+
+def _qq_lyric_for(title: str, artist: str) -> str:
+    """酷我/咪咕缺歌词时，用 QQ 音乐搜索同曲并取标准 LRC 作为回退。"""
+    title = str(title or "").strip()
+    artist = str(artist or "").strip()
+    if not title:
+        return ""
+    key = (title, artist)
+    now = time.time()
+    with _QQ_LYRIC_LOCK:
+        cached = _QQ_LYRIC_CACHE.get(key)
+        if cached and now - cached[0] < (_QQ_LYRIC_TTL if cached[1] else _QQ_LYRIC_EMPTY_TTL):
+            return cached[1]
+    lyric = ""
+    try:
+        search = _json(
+            "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?"
+            + urlencode({"w": f"{title} {artist}".strip(), "format": "json", "p": 1, "n": 5}),
+            referer="https://y.qq.com/", timeout=3.0,
+        )
+        songs = (((search.get("data") or {}).get("song") or {}).get("list") or [])
+        want_title = _match_key(title)
+        want_base = _match_key(_base_title(title))
+        want_artist = _match_key(artist)
+        best, best_score = None, 0.0
+        for idx, song in enumerate(songs):
+            if not isinstance(song, dict) or not song.get("songmid"):
+                continue
+            cand_title = str(song.get("songname") or song.get("title") or "")
+            cand_key = _match_key(cand_title)
+            cand_base = _match_key(_base_title(cand_title))
+            if want_title and want_title == cand_key:
+                score = 3.0
+            elif want_base and want_base == cand_base:
+                score = 2.2
+            elif want_title and (want_title in cand_key or cand_key in want_title):
+                score = 1.6
+            else:
+                continue
+            singers = song.get("singer") or []
+            cand_artist = _match_key(" ".join(
+                str(s.get("name") or "") for s in singers if isinstance(s, dict)
+            ))
+            if want_artist and cand_artist and (want_artist in cand_artist or cand_artist in want_artist):
+                score += 1.5
+            score -= idx * 0.01
+            if score > best_score:
+                best, best_score = song, score
+        if best and best_score >= 1.6:
+            data = _json(
+                "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?"
+                + urlencode({"songmid": best["songmid"], "format": "json", "nobase64": 1, "g_tk": 5381}),
+                referer="https://y.qq.com/", timeout=3.0,
+            )
+            raw = data.get("lyric") or data.get("lrc") or ""
+            if isinstance(raw, str) and raw.strip():
+                lyric = normalize_lrc_timestamps(html.unescape(raw)).strip()
+    except Exception:
+        lyric = ""
+    with _QQ_LYRIC_LOCK:
+        if len(_QQ_LYRIC_CACHE) >= 2048:
+            _QQ_LYRIC_CACHE.pop(next(iter(_QQ_LYRIC_CACHE)), None)
+        _QQ_LYRIC_CACHE[key] = (time.time(), lyric)
+    return lyric
+
+
 def lyric_for(item: dict) -> str:
     src = item.get("source")
     rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
+    text = ""
     try:
         if src == "kuwo":
             rows = _kuwo_detail(rid).get("lrclist") or []
-            return "\n".join(f"[{float(r.get('time', 0)):.2f}]{r.get('lineLyric', '')}" for r in rows)
-        if src == "migu":
+            text = "\n".join(f"[{float(r.get('time', 0)):.2f}]{r.get('lineLyric', '')}" for r in rows)
+            text = normalize_lrc_timestamps(text)
+        elif src == "migu":
             data = _migu_get("https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/sub/getlyric?"
                              + urlencode({"contentId": rid, "copyrightId": item.get("_copyright_id", "")}),
                              timeout=5.0)
             for key in ("lyric", "lrc"):
                 val = data.get(key)
                 if isinstance(val, str) and val:
-                    return val
+                    text = normalize_lrc_timestamps(val)
+                    break
             inner = data.get("data")
-            if isinstance(inner, dict):
+            if not text and isinstance(inner, dict):
                 for key in ("lyric", "lrc"):
                     val = inner.get(key)
                     if isinstance(val, str) and val:
-                        return val
+                        text = normalize_lrc_timestamps(val)
+                        break
     except Exception:
         pass
-    return ""
+    if not text.strip():
+        try:
+            text = _qq_lyric_for(item.get("title", ""), item.get("artist", ""))
+        except Exception:
+            text = ""
+    return text
 
 
 def cover_for(item: dict) -> str:
