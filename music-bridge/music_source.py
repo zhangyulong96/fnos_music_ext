@@ -1,0 +1,383 @@
+"""Music 项目在线音源适配层（从 D:/projects/music/uui_app/src/music_source.cpp 忠实移植）。
+
+只做轻量搜索（一次平台请求拿列表），直链在播放时按需 resolve，
+与 Music 桌面端行为一致，避免 musicdl 搜索阶段逐条解析造成的 20~33 秒耗时。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urlencode
+
+import requests
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
+MIGU_KEY = "Jk8qzuePiJ1qE3mDYhLQ3T73DtDoAhLP"
+TIMEOUT = 8.0
+
+SESSION = requests.Session()
+SESSION.headers.update({"User-Agent": UA})
+
+
+class SourceException(Exception):
+    pass
+
+
+def _get(url: str, *, headers: dict | None = None, referer: str = "", timeout: float = TIMEOUT) -> bytes:
+    h = {"User-Agent": UA}
+    if referer:
+        h["Referer"] = referer
+    if headers:
+        h.update(headers)
+    r = SESSION.get(url, headers=h, timeout=timeout)
+    r.raise_for_status()
+    return r.content
+
+
+def _json(url: str, **kw) -> dict:
+    raw = _get(url, **kw)
+    if not raw:
+        raise SourceException("空响应")
+    try:
+        return json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception as exc:
+        raise SourceException(f"响应解析失败: {exc}") from exc
+
+
+def _ext_of(url: str, fallback: str = "mp3") -> str:
+    clean = url.split("?", 1)[0].split("#", 1)[0]
+    dot = clean.rfind(".")
+    if dot < 0 or dot == len(clean) - 1:
+        return fallback
+    ext = clean[dot + 1:].lower()
+    return ext if len(ext) <= 5 else fallback
+
+
+def _is_kuwo_preview(url: str) -> bool:
+    return "/lx/resource/" in url.lower()
+
+
+def _refusal(body: dict) -> str:
+    msg = body.get("msg") or body.get("message")
+    if isinstance(msg, str) and msg:
+        return msg
+    if "code" in body:
+        return f"code={body['code']}"
+    return "无可用直链"
+
+
+def _int(v, default: int = 0) -> int:
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return default
+
+
+def _migu_headers(extra: dict | None = None) -> dict:
+    h = {
+        "User-Agent": UA,
+        "Accept": "application/json, text/plain, */*",
+        "Origin": "https://h5.nf.migu.cn",
+        "ua": "Android_migu",
+        "version": "6.8.8",
+        "channel": "014021I",
+        "subchannel": "014021I",
+    }
+    if extra:
+        h.update(extra)
+    return h
+
+
+def _migu_decrypt(raw: bytes) -> dict:
+    if len(raw) <= 4 or raw[:3] != b"\xab\xcd\x01":
+        raise SourceException("咪咕响应不是加密格式")
+    seed = raw[3]
+    key = MIGU_KEY.encode("ascii")
+    out = bytes((raw[4 + i] + seed - key[i % len(key)]) & 0xFF for i in range(len(raw) - 4))
+    try:
+        return json.loads(out.decode("utf-8", errors="replace"))
+    except Exception as exc:
+        raise SourceException(f"咪咕解密后解析失败: {exc}") from exc
+
+
+def _migu_get(url: str, *, extra: dict | None = None, force_signature: bool = False) -> dict:
+    raw = _get(url, headers=_migu_headers(extra), referer="https://h5.nf.migu.cn/")
+    magic = len(raw) > 3 and raw[:3] == b"\xab\xcd\x01"
+    stripped = raw.lstrip()
+    looks_json = stripped[:1] in (b"{", b"[")
+    do_decrypt = (magic or (force_signature and not looks_json)) and len(raw) > 4
+    if do_decrypt:
+        try:
+            return _migu_decrypt(raw)
+        except SourceException:
+            pass
+    return json.loads(raw.decode("utf-8", errors="replace"))
+
+
+# ---------------------------------------------------------------------------
+# 搜索（对应 kuwoSearch / miguSearch / searchOnline）
+# ---------------------------------------------------------------------------
+
+def kuwo_search(keyword: str, page: int = 0, limit: int = 20) -> list[dict]:
+    qs = urlencode({
+        "vipver": "1", "client": "kt", "ft": "music", "cluster": "0",
+        "strategy": "2012", "encoding": "utf8", "rformat": "json", "mobi": "1",
+        "issubtitle": "1", "show_copyright_off": "1",
+        "pn": str(page), "rn": str(limit), "all": keyword,
+    })
+    data = _json("http://www.kuwo.cn/search/searchMusicBykeyWord?" + qs,
+                 referer="http://www.kuwo.cn/")
+    out: list[dict] = []
+    for r in data.get("abslist") or []:
+        rid = str(r.get("MUSICRID") or "")
+        if rid.startswith("MUSIC_"):
+            rid = rid[6:]
+        name = str(r.get("SONGNAME") or "")
+        if not rid or not name:
+            continue
+        short = str(r.get("web_albumpic_short") or "")
+        # web_albumpic_short 形如 "120/s3s94/93/211513640.jpg"，换 300 尺寸需去掉前缀尺寸段
+        pic_path = short.split("/", 1)[1] if "/" in short else short
+        cover = ("https://img2.kuwo.cn/star/albumcover/300/" + pic_path) if pic_path else str(r.get("hts_MVPIC") or "")
+        out.append({
+            "id": f"kuwo:{rid}",
+            "source": "kuwo",
+            "title": name,
+            "artist": str(r.get("ARTIST") or ""),
+            "album": str(r.get("ALBUM") or ""),
+            "duration_s": _int(r.get("DURATION")),
+            "ext": "flac",
+            "cover_url": cover,
+            "quality": "unknown",
+            "protocol": "http",
+            "delivery": "direct",
+            "unsupported_reason": None,
+            "bitrate": 0,
+            "samplerate": 0,
+            "codec": "",
+            "channels": 0,
+            "file_size": None,
+            "albummid": "",
+            "_rid": rid,
+        })
+    return out
+
+
+def migu_search(keyword: str, page: int = 1, limit: int = 20) -> list[dict]:
+    qs = urlencode({
+        "text": keyword, "pageNo": str(page), "pageSize": str(limit),
+        "isCopyright": "1", "sort": "1",
+        "searchSwitch": '{"song":1,"album":0,"singer":0,"tagSong":1,"mvSong":0,"bestShow":1}',
+    })
+    data = _migu_get("https://c.musicapp.migu.cn/v1.0/content/search_all.do?" + qs)
+    srd = data.get("songResultData")
+    items = srd.get("result") if isinstance(srd, dict) else srd
+    if not isinstance(items, list):
+        return []
+    out: list[dict] = []
+    for m in items:
+        if not isinstance(m, dict):
+            continue
+        rid = str(m.get("contentId") or "")
+        name = str(m.get("name") or m.get("songName") or "")
+        if not rid or not name:
+            continue
+        singers = m.get("singers") or m.get("singerList") or []
+        artist = "、".join(str(s.get("name") or "") for s in singers
+                          if isinstance(s, dict) and s.get("name"))
+        alb = m.get("album")
+        if isinstance(alb, dict):
+            album = str(alb.get("name") or "")
+            cover = str(alb.get("picUrl") or alb.get("cover") or "")
+        else:
+            album = str(alb or "")
+            cover = ""
+        out.append({
+            "id": f"migu:{rid}",
+            "source": "migu",
+            "title": name,
+            "artist": artist,
+            "album": album,
+            "duration_s": _int(m.get("duration")),
+            "ext": "mp3",
+            "cover_url": cover,
+            "quality": "unknown",
+            "protocol": "http",
+            "delivery": "direct",
+            "unsupported_reason": None,
+            "bitrate": 0,
+            "samplerate": 0,
+            "codec": "",
+            "channels": 0,
+            "file_size": None,
+            "albummid": "",
+            "_rid": rid,
+            "_copyright_id": str(m.get("copyrightId") or ""),
+        })
+    return out
+
+
+def search_online(keyword: str, limit: int = 20) -> list[dict]:
+    """酷我优先，必要时咪咕补足；搜索阶段不做逐条直链解析。"""
+    out: list[dict] = []
+    errors: list[str] = []
+    try:
+        out.extend(kuwo_search(keyword, 0, limit))
+    except Exception as exc:
+        errors.append(f"酷我：{exc}")
+    if len(out) < limit:
+        try:
+            out.extend(migu_search(keyword, 1, limit - len(out)))
+        except Exception as exc:
+            errors.append(f"咪咕：{exc}")
+    seen: set[str] = set()
+    dedup: list[dict] = []
+    for item in out:
+        key = f"{item['title']}|{item['artist']}".lower()
+        if key not in seen:
+            seen.add(key)
+            dedup.append(item)
+    if not dedup and errors:
+        raise SourceException("在线搜索失败：" + "；".join(errors))
+    return dedup[:limit]
+
+
+# ---------------------------------------------------------------------------
+# 直链解析（对应 kuwoResolveUrl / miguResolveUrl / resolveUrl）
+# ---------------------------------------------------------------------------
+
+def kuwo_resolve_url(rid: str, quality: str = "lossless") -> tuple[str, str, str]:
+    """三源并发探测，先到且非试听片段的直链胜出（与 Music 的三源兜底链一致）。"""
+    errors: list[str] = []
+
+    def haitangw() -> tuple[str, str, str]:
+        url = "https://musicapi.haitangw.net/music/kw.php?" + urlencode({
+            "id": rid, "level": quality, "type": "json"})
+        body = _json(url, timeout=3.0)
+        u = str((body.get("data") or {}).get("url") or "")
+        if not u.startswith("http"):
+            raise SourceException(_refusal(body))
+        if _is_kuwo_preview(u):
+            raise SourceException("仅返回试听片段，已拒绝")
+        return u, "haitangw", _ext_of(u, "flac")
+
+    def lxmusic() -> tuple[str, str, str]:
+        lxq = "flac" if quality == "lossless" else ("320" if quality == "exhigh" else "128")
+        url = f"https://lxmusicapi.onrender.com/url/kw/{rid}/{lxq}"
+        body = _json(url, headers={
+            "X-Request-Key": "share-v3",
+            "Content-Type": "application/json",
+            "User-Agent": "lx-music-request/2.6.0",
+        }, timeout=3.0)
+        u = str(body.get("url") or "")
+        if not u.startswith("http"):
+            raise SourceException(_refusal(body))
+        if _is_kuwo_preview(u):
+            raise SourceException("仅返回试听片段，已拒绝")
+        return u, "lxmusic", _ext_of(u, "flac")
+
+    def nxinxz() -> tuple[str, str, str]:
+        url = "http://music.nxinxz.com/kw.php?" + urlencode({
+            "id": rid, "level": quality, "type": "json"})
+        last_err = "无 url"
+        for attempt in range(2):
+            try:
+                body = _json(url, timeout=5.0)
+                u = str((body.get("data") or {}).get("url") or "")
+                if u.startswith("http"):
+                    if _is_kuwo_preview(u):
+                        last_err = "仅返回试听片段，已拒绝"
+                        continue
+                    return u, "nxinxz", _ext_of(u, "flac")
+                last_err = "无 url"
+            except Exception as exc:
+                last_err = str(exc)
+        raise SourceException(last_err)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {
+            pool.submit(haitangw): "haitangw",
+            pool.submit(lxmusic): "lxmusic",
+            pool.submit(nxinxz): "nxinxz",
+        }
+        for fut in as_completed(futures):
+            name = futures[fut]
+            try:
+                return fut.result()
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
+    raise SourceException("所有直链源均失败或只返回试听片段：" + "；".join(errors))
+
+
+def migu_resolve_url(content_id: str, copyright_id: str = "", tone_flag: str = "SQ") -> tuple[str, str, str]:
+    qs = urlencode({
+        "contentId": content_id, "copyrightId": copyright_id,
+        "resourceType": "2", "netType": "01", "toneFlag": tone_flag,
+        "scene": "", "lowerQualityContentId": content_id,
+    })
+    listen_url = ""
+    try:
+        data = _migu_get("https://c.musicapp.migu.cn/strategy/listen-url/h5/v2.4?" + qs,
+                         extra={"Content-Type": "application/json;charset=UTF-8",
+                                "birth": "h5page", "signature": "1"},
+                         force_signature=True)
+        inner = data.get("data")
+        if isinstance(inner, dict):
+            listen_url = str(inner.get("url") or "").replace("MP3_128_16_Stero", "MP3_320_16_Stero")
+    except Exception:
+        pass
+    if listen_url.startswith("http"):
+        return listen_url, "migu", _ext_of(listen_url, "mp3")
+    fallback = ("https://app.pd.nf.migu.cn/MIGUM3.0/v1.0/content/sub/listenSong.do?"
+                + urlencode({
+                    "channel": "mx", "copyrightId": copyright_id, "contentId": content_id,
+                    "toneFlag": tone_flag, "resourceType": "2",
+                    "userId": "15548614588710179085069", "netType": "00",
+                }))
+    return fallback, "migu-fallback", _ext_of(fallback, "mp3")
+
+
+def resolve_url(item: dict, quality: str = "lossless") -> tuple[str, str, str]:
+    src = item.get("source")
+    rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
+    if src == "kuwo":
+        return kuwo_resolve_url(rid, quality)
+    if src == "migu":
+        return migu_resolve_url(rid, item.get("_copyright_id", ""), "SQ")
+    raise SourceException(f"未知音源「{src}」")
+
+
+# ---------------------------------------------------------------------------
+# 歌词（按平台补 LRC，取不到返回空串，不影响播放）
+# ---------------------------------------------------------------------------
+
+def lyric_for(item: dict) -> str:
+    src = item.get("source")
+    rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
+    try:
+        if src == "kuwo":
+            data = _json("http://www.kuwo.cn/newh5/singles/songinfoandlrc?" + urlencode({"musicId": rid}),
+                         referer="http://www.kuwo.cn/", timeout=5.0)
+            rows = (data.get("data") or {}).get("lrclist") or []
+            return "\n".join(f"[{float(r.get('time', 0)):.2f}]{r.get('lineLyric', '')}" for r in rows)
+        if src == "migu":
+            data = _migu_get("https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/sub/getlyric?"
+                             + urlencode({"contentId": rid, "copyrightId": item.get("_copyright_id", "")}),
+                             timeout=5.0)
+            for key in ("lyric", "lrc"):
+                val = data.get(key)
+                if isinstance(val, str) and val:
+                    return val
+            inner = data.get("data")
+            if isinstance(inner, dict):
+                for key in ("lyric", "lrc"):
+                    val = inner.get(key)
+                    if isinstance(val, str) and val:
+                        return val
+    except Exception:
+        pass
+    return ""
