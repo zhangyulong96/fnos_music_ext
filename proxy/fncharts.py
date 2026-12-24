@@ -1,1 +1,519 @@
-IiIiZm5tdXNpYyDoh6rmnInmppzljZXvvJrmnKzlnLDng63mppwgLyDlnKjnur/ng63mppwgLyBRUSDlt4Xls7DmppzjgIIKCuaVsOaNrua6kOWFqOmDqOadpeiHqiBmbm11c2ljIOiHqui6q++8iOWumOaWuSBtdXNpYy5kYiDmkq3mlL7nu5/orqHjgIHku6PnkIYgcGxheV9oaXN0b3J544CBClFRIOmfs+S5kOWunuaXtuamnOWNle+8ie+8jOS4jeS+nei1luWklumDqCBNdXNpYyDpobnnm67jgILmm7Lnm67nlLEgYXBwLnB5IOaMieacrOWcsC/lnKjnur/lvaLmgIHkuIvlj5HjgIIKIiIiCmZyb20gX19mdXR1cmVfXyBpbXBvcnQgYW5ub3RhdGlvbnMKCmltcG9ydCBqc29uCmltcG9ydCBvcwppbXBvcnQgcmUKaW1wb3J0IHNxbGl0ZTMKaW1wb3J0IHRocmVhZGluZwppbXBvcnQgdGltZQpmcm9tIGNvbGxlY3Rpb25zIGltcG9ydCBDb3VudGVyCmZyb20gdXJsbGliLnBhcnNlIGltcG9ydCBxdW90ZQoKaW1wb3J0IGh0dHB4CgppbXBvcnQgcmVjb21tZW5kIGFzIGRhaWx5cmVjCgpHVUlEX1BSRUZJWCA9ICJmbmNoYXJ0OiIKUVFfUkFOS1MgPSAoImh0dHBzOi8vYy55LnFxLmNvbS92OC9mY2ctYmluL2ZjZ19teXFxX3RvcGxpc3QuZmNnIgogICAgICAgICAgICAiP2Zvcm1hdD1qc29uJmdfdGs9NTM4MSZwbGF0Zm9ybT15cXEmbmVlZE5ld0NvZGU9MCIpClFRX0NIQVJUID0gKCJodHRwczovL2MueS5xcS5jb20vdjgvZmNnLWJpbi9mY2dfdjhfdG9wbGlzdF9jcC5mY2ciCiAgICAgICAgICAgICI/dG9waWQ9e3RvcGlkfSZmb3JtYXQ9anNvbiZwYWdlPWRldGFpbCZ0eXBlPXRvcCZzb25nX2JlZ2luPTAiCiAgICAgICAgICAgICImc29uZ19udW09MzAmZ190az01MzgxJnBsYXRmb3JtPXlxcSZuZWVkTmV3Q29kZT0wIikKUVFfVE9QSUQgPSAyNiAgIyDlt4Xls7DmppzCt+eDreatjOamnAoKX0xPQ0sgPSB0aHJlYWRpbmcuUkxvY2soKQpfQ0FDSEU6IGRpY3Rbc3RyLCB0dXBsZVtmbG9hdCwgbGlzdFtkaWN0XSwgc3RyXV0gPSB7fSAgIyBjaGFydF9pZCAtPiAodHMsIHRyYWNrcywgbmFtZSkKX1RUTCA9IDYgKiAzNjAwLjAKX1FRX1RUTCA9IDM2MDAuMApfQlJJREdFID0gb3MuZW52aXJvbi5nZXQoIkZOTVVTSUNfRk5DSEFSVFNfQlJJREdFIiwgImh0dHA6Ly8xMjcuMC4wLjE6ODc2OSIpCl9RUV9NQVRDSEVEOiBsaXN0W2RpY3RdID0gW10KX1FRX01BVENIX1RTID0gMC4wCl9RUV9XT1JLRVI6IHRocmVhZGluZy5UaHJlYWQgfCBOb25lID0gTm9uZQoKUVFQTF9ESVIgPSBvcy5lbnZpcm9uLmdldCgKICAgICJGTk1VU0lDX1FRX1BMQVlMSVNUX0RJUiIsCiAgICAiL3ZvbDEvQGFwcGNlbnRlci9mbm11c2ljLWV4dC9yZXBvL2NhY2hlL3FxX3BsYXlsaXN0cyIsCikKX1FRUExfV09SS0VSUzogZGljdFtpbnQsIHRocmVhZGluZy5UaHJlYWRdID0ge30KCgpkZWYgY2F0YWxvZygpIC0+IGxpc3RbZGljdF06CiAgICByZXR1cm4gWwogICAgICAgIHsiaWQiOiAibG9jYWwtdG9wIiwgIm5hbWUiOiAi5pys5Zyw54Ot5qacIiwgImRlc2MiOiAi5oyJ5pys5Zyw5puy5bqT5pKt5pS+5qyh5pWw5o6S5bqPIn0sCiAgICAgICAgeyJpZCI6ICJvbmxpbmUtaG90IiwgIm5hbWUiOiAi5Zyo57q/54Ot5qacIiwgImRlc2MiOiAi5oyJ5pyA6L+R5Zyo57q/5pKt5pS+5qyh5pWw5o6S5bqPIn0sCiAgICAgICAgeyJpZCI6ICJxcS1ob3QiLCAibmFtZSI6ICJRUSDlt4Xls7DmppzCt+eDreatjCIsICJkZXNjIjogIlFRIOmfs+S5kOWunuaXtuamnOWNlSJ9LAogICAgXQoKCmRlZiBlbnRyeV9mcm9tX2d1aWQoZ3VpZDogc3RyKSAtPiBkaWN0IHwgTm9uZToKICAgIHMgPSBzdHIoZ3VpZCBvciAiIikKICAgIGlmIG5vdCBzLnN0YXJ0c3dpdGgoR1VJRF9QUkVGSVgpOgogICAgICAgIHJldHVybiBOb25lCiAgICBjaWQgPSBzW2xlbihHVUlEX1BSRUZJWCk6XQogICAgaGl0ID0gbmV4dCgoYyBmb3IgYyBpbiBjYXRhbG9nKCkgaWYgY1siaWQiXSA9PSBjaWQpLCBOb25lKQogICAgaWYgaGl0OgogICAgICAgIHJldHVybiBoaXQKICAgIGlmIGNpZC5zdGFydHN3aXRoKCJxcXBsOiIpOgogICAgICAgIHRyeToKICAgICAgICAgICAgcGlkID0gaW50KGNpZFs1Ol0pCiAgICAgICAgZXhjZXB0IFZhbHVlRXJyb3I6CiAgICAgICAgICAgIHJldHVybiBOb25lCiAgICAgICAgZG9jID0gX3FxcGxfZG9jKHBpZCkKICAgICAgICBpZiBpc2luc3RhbmNlKGRvYywgZGljdCk6CiAgICAgICAgICAgIHJldHVybiB7ImlkIjogY2lkLCAibmFtZSI6IHN0cihkb2MuZ2V0KCJ0aXRsZSIpIG9yIGYiUVEg5q2M5Y2VIHtwaWR9Iil9CiAgICByZXR1cm4gTm9uZQoKCmRlZiBfcXFwbF9wYXRoKHBpZDogaW50KSAtPiBzdHI6CiAgICByZXR1cm4gb3MucGF0aC5qb2luKFFRUExfRElSLCBmIntpbnQocGlkKX0uanNvbiIpCgoKZGVmIF9xcXBsX2RvYyhwaWQ6IGludCkgLT4gZGljdCB8IE5vbmU6CiAgICB0cnk6CiAgICAgICAgcmV0dXJuIGpzb24ubG9hZChvcGVuKF9xcXBsX3BhdGgocGlkKSwgZW5jb2Rpbmc9InV0Zi04IikpCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIHJldHVybiBOb25lCgoKZGVmIF9xcXBsX3dyaXRlKHBpZDogaW50LCBkb2M6IGRpY3QpIC0+IE5vbmU6CiAgICBwYXRoID0gX3FxcGxfcGF0aChwaWQpCiAgICB0bXAgPSBwYXRoICsgIi50bXAiCiAgICB3aXRoIG9wZW4odG1wLCAidyIsIGVuY29kaW5nPSJ1dGYtOCIpIGFzIGY6CiAgICAgICAganNvbi5kdW1wKGRvYywgZiwgZW5zdXJlX2FzY2lpPUZhbHNlKQogICAgb3MucmVwbGFjZSh0bXAsIHBhdGgpCgoKZGVmIF9xcXBsX2NhdGFsb2coKSAtPiBsaXN0W2RpY3RdOgogICAgb3V0ID0gW10KICAgIHRyeToKICAgICAgICBuYW1lcyA9IG9zLmxpc3RkaXIoUVFQTF9ESVIpCiAgICBleGNlcHQgT1NFcnJvcjoKICAgICAgICByZXR1cm4gb3V0CiAgICBmb3IgZm4gaW4gbmFtZXM6CiAgICAgICAgaWYgbm90IGZuLmVuZHN3aXRoKCIuanNvbiIpOgogICAgICAgICAgICBjb250aW51ZQogICAgICAgIHRyeToKICAgICAgICAgICAgcGlkID0gaW50KGZuWzotNV0pCiAgICAgICAgZXhjZXB0IFZhbHVlRXJyb3I6CiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgZG9jID0gX3FxcGxfZG9jKHBpZCkKICAgICAgICBpZiBub3QgaXNpbnN0YW5jZShkb2MsIGRpY3QpOgogICAgICAgICAgICBjb250aW51ZQogICAgICAgIG91dC5hcHBlbmQoewogICAgICAgICAgICAiaWQiOiBmInFxcGw6e3BpZH0iLAogICAgICAgICAgICAibmFtZSI6IHN0cihkb2MuZ2V0KCJ0aXRsZSIpIG9yIGYiUVEg5q2M5Y2VIHtwaWR9IiksCiAgICAgICAgICAgICJjb3VudCI6IGxlbihkb2MuZ2V0KCJ0cmFja3MiKSBvciBbXSksCiAgICAgICAgICAgICJyZXNvbHZlZCI6IGxlbihkb2MuZ2V0KCJyZXNvbHZlZCIpIG9yIFtdKSwKICAgICAgICAgICAgInRzIjogZG9jLmdldCgidHMiKSBvciAwLAogICAgICAgIH0pCiAgICByZXR1cm4gc29ydGVkKG91dCwga2V5PWxhbWJkYSBkOiAtZFsidHMiXSkKCgpkZWYgX3FxcGxfbWF0Y2hfd29ya2VyKHBpZDogaW50LCByYXc6IGxpc3RbZGljdF0pIC0+IE5vbmU6CiAgICBmcm9tIGNvbmN1cnJlbnQuZnV0dXJlcyBpbXBvcnQgVGhyZWFkUG9vbEV4ZWN1dG9yCgogICAgZGVmIG9uZShzb25nOiBkaWN0KToKICAgICAgICBrdyA9IGYie3NvbmcuZ2V0KCd0aXRsZScpIG9yICcnfSB7c29uZy5nZXQoJ2FydGlzdCcpIG9yICcnfSIuc3RyaXAoKQogICAgICAgIGlmIG5vdCBrdzoKICAgICAgICAgICAgcmV0dXJuIE5vbmUKICAgICAgICB0cnk6CiAgICAgICAgICAgIHIgPSBodHRweC5nZXQoX0JSSURHRSArICIvc2VhcmNoIiwgcGFyYW1zPXsia2V5d29yZCI6IGt3LCAibGltaXQiOiA1fSwgdGltZW91dD01KQogICAgICAgICAgICBpdGVtcyA9IChyLmpzb24oKS5nZXQoIml0ZW1zIikgb3IgW10pIGlmIHIuaXNfc3VjY2VzcyBlbHNlIFtdCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgaXRlbXMgPSBbXQogICAgICAgIGJlc3QgPSBtYXgoaXRlbXMsIGtleT1sYW1iZGEgYzogX21hdGNoX3Njb3JlKHNvbmcsIGMpKSBpZiBpdGVtcyBlbHNlIE5vbmUKICAgICAgICBpZiBiZXN0IGlzIG5vdCBOb25lIGFuZCBfbWF0Y2hfc2NvcmUoc29uZywgYmVzdCkgPj0gMS4yOgogICAgICAgICAgICBpdGVtID0gZGljdChiZXN0KQogICAgICAgICAgICBpdGVtWyJjaGFydF9yYW5rIl0gPSBzb25nLmdldCgiY2hhcnRfcmFuayIpCiAgICAgICAgICAgIHJldHVybiBpdGVtCiAgICAgICAgcmV0dXJuIE5vbmUKCiAgICB0cnk6CiAgICAgICAgd2l0aCBUaHJlYWRQb29sRXhlY3V0b3IobWF4X3dvcmtlcnM9NCkgYXMgcG9vbDoKICAgICAgICAgICAgcmVzdWx0cyA9IGxpc3QocG9vbC5tYXAob25lLCByYXcpKQogICAgICAgIG1hdGNoZWQgPSBbeCBmb3IgeCBpbiByZXN1bHRzIGlmIHhdCiAgICAgICAgd2l0aCBfTE9DSzoKICAgICAgICAgICAgZG9jID0gX3FxcGxfZG9jKHBpZCkKICAgICAgICAgICAgaWYgaXNpbnN0YW5jZShkb2MsIGRpY3QpOgogICAgICAgICAgICAgICAgZG9jWyJyZXNvbHZlZCJdID0gbWF0Y2hlZAogICAgICAgICAgICAgICAgZG9jWyJyZXNvbHZlZF90cyJdID0gaW50KHRpbWUudGltZSgpKQogICAgICAgICAgICAgICAgX3FxcGxfd3JpdGUocGlkLCBkb2MpCiAgICBmaW5hbGx5OgogICAgICAgIHdpdGggX0xPQ0s6CiAgICAgICAgICAgIF9RUVBMX1dPUktFUlMucG9wKHBpZCwgTm9uZSkKCgpkZWYgX3FxcGxfdHJhY2tzKHBpZDogaW50KSAtPiB0dXBsZVtsaXN0W2RpY3RdLCBzdHJdOgogICAgZG9jID0gX3FxcGxfZG9jKHBpZCkKICAgIGlmIG5vdCBpc2luc3RhbmNlKGRvYywgZGljdCk6CiAgICAgICAgcmV0dXJuIFtdLCAiIgogICAgdGl0bGUgPSBzdHIoZG9jLmdldCgidGl0bGUiKSBvciBmIlFRIOatjOWNlSB7cGlkfSIpCiAgICByYXcgPSBkb2MuZ2V0KCJ0cmFja3MiKSBvciBbXQogICAgcmVzb2x2ZWQgPSBkb2MuZ2V0KCJyZXNvbHZlZCIpIG9yIFtdCiAgICBpZiByZXNvbHZlZDoKICAgICAgICByZXR1cm4gcmVzb2x2ZWQsIHRpdGxlCiAgICBpZiByYXcgYW5kIHBpZCBub3QgaW4gX1FRUExfV09SS0VSUzoKICAgICAgICB0ID0gdGhyZWFkaW5nLlRocmVhZCh0YXJnZXQ9X3FxcGxfbWF0Y2hfd29ya2VyLCBhcmdzPShwaWQsIHJhdyksIGRhZW1vbj1UcnVlKQogICAgICAgIF9RUVBMX1dPUktFUlNbcGlkXSA9IHQKICAgICAgICB0LnN0YXJ0KCkKICAgIHJldHVybiBbXSwgdGl0bGUKCgpkZWYgX25vcm0oczogc3RyKSAtPiBzdHI6CiAgICByZXR1cm4gcmUuc3ViKHIiXHMrIiwgIiAiLCBzdHIocyBvciAiIikuc3RyaXAoKS5sb3dlcigpKQoKCmRlZiBfbG9jYWxfdG9wKHVzZXJfZ3VpZDogc3RyLCBkYl9wYXRoOiBzdHIpIC0+IGxpc3RbZGljdF06CiAgICAiIiLmjInlrpjmlrkgbXVzaWMuZGIgcGxheV9oaXN0b3J5LnBsYXlfY291bnQg6ZmN5bqP5Y+W5pys5Zyw5puy55uu6KGM44CCIiIiCiAgICB1aWQgPSBkYWlseXJlYy51c2VyX2lkX2Zyb21fZ3VpZChkYl9wYXRoLCB1c2VyX2d1aWQpCiAgICBpZiB1aWQgaXMgTm9uZToKICAgICAgICByZXR1cm4gW10KICAgIHNxbCA9ICIiIgogICAgICAgIFNFTEVDVCB0Lmd1aWQsIHQudGl0bGUsIHQueWVhciwgdC5kaXNjX25vLCB0LnRyYWNrX25vLCB0LmlzcmMsCiAgICAgICAgICAgICAgIHQuZHVyYXRpb25fbXMsIHQuaXNfY3VlLCB0LmNvdmVyX2d1aWQsCiAgICAgICAgICAgICAgIGFmLnBhdGgsIGFmLnN1ZmZpeCwgYWYuc2l6ZSwgYWYuYml0cmF0ZSwgYWYuc2FtcGxlX3JhdGUsCiAgICAgICAgICAgICAgIGFmLmJpdF9kZXB0aCwgYWYuY2hhbm5lbCwgYWYuY29udGFpbmVyLCBhZi5jb2RlYywKICAgICAgICAgICAgICAgKFNFTEVDVCBHUk9VUF9DT05DQVQoYS5uYW1lLCAnLycpCiAgICAgICAgICAgICAgICAgIEZST00gdHJhY2tfYXJ0aXN0IHRhIEpPSU4gYXJ0aXN0IGEgT04gYS5pZCA9IHRhLmFydGlzdF9pZAogICAgICAgICAgICAgICAgIFdIRVJFIHRhLnRyYWNrX2lkID0gdC5pZCkgQVMgYXJ0aXN0cywKICAgICAgICAgICAgICAgKFNFTEVDVCBHUk9VUF9DT05DQVQoYS5ndWlkLCAnLycpCiAgICAgICAgICAgICAgICAgIEZST00gdHJhY2tfYXJ0aXN0IHRhIEpPSU4gYXJ0aXN0IGEgT04gYS5pZCA9IHRhLmFydGlzdF9pZAogICAgICAgICAgICAgICAgIFdIRVJFIHRhLnRyYWNrX2lkID0gdC5pZCkgQVMgYXJ0aXN0X2d1aWRzLAogICAgICAgICAgICAgICBhbC5ndWlkIEFTIGFsYnVtX2d1aWQsIGFsLm5hbWUgQVMgYWxidW0sIGFsLnJlbGVhc2VfZGF0ZSwKICAgICAgICAgICAgICAgcGgucGxheV9jb3VudAogICAgICAgICAgRlJPTSBwbGF5X2hpc3RvcnkgcGgKICAgICAgICAgIEpPSU4gdHJhY2sgdCBPTiB0LmlkID0gcGgudHJhY2tfaWQKICAgICAgICAgIEpPSU4gYXVkaW9fZmlsZSBhZiBPTiBhZi5pZCA9IHQuYXVkaW9fZmlsZV9pZAogICAgICAgICAgTEVGVCBKT0lOIGFsYnVtIGFsIE9OIGFsLmlkID0gdC5hbGJ1bV9pZAogICAgICAgICBXSEVSRSBwaC51c2VyX2lkID0gPyBBTkQgdC5pc19hdWRpb19maWxlX2RlbGV0ZWQgPSAwCiAgICAgICAgICAgQU5EIHQuaXNfYWRtaW5fZGVsZXRlZCA9IDAgQU5EIGFmLmlzX3BoeXNpY2FsX2ZpbGVfZGVsZXRlZCA9IDAKICAgICAgICAgT1JERVIgQlkgcGgucGxheV9jb3VudCBERVNDLCBwaC51cGRhdGVkX2F0IERFU0MKICAgICAgICAgTElNSVQgMzAKICAgICIiIgogICAgdHJ5OgogICAgICAgIHdpdGggZGFpbHlyZWMuX211c2ljX2RiKGRiX3BhdGgpIGFzIGNvbjoKICAgICAgICAgICAgcm93cyA9IGNvbi5leGVjdXRlKHNxbCwgKHVpZCwpKS5mZXRjaGFsbCgpCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGU6CiAgICAgICAgZGFpbHlyZWMubG9nZ2VyLndhcm5pbmcoImZuY2hhcnRzIGxvY2FsLXRvcCBmYWlsZWQ6ICVzIiwgZSkKICAgICAgICByZXR1cm4gW10KICAgIGNvbHMgPSBbImd1aWQiLCAidGl0bGUiLCAieWVhciIsICJkaXNjX25vIiwgInRyYWNrX25vIiwgImlzcmMiLCAiZHVyYXRpb25fbXMiLAogICAgICAgICAgICAiaXNfY3VlIiwgImNvdmVyX2d1aWQiLCAicGF0aCIsICJzdWZmaXgiLCAic2l6ZSIsICJiaXRyYXRlIiwgInNhbXBsZV9yYXRlIiwKICAgICAgICAgICAgImJpdF9kZXB0aCIsICJjaGFubmVsIiwgImNvbnRhaW5lciIsICJjb2RlYyIsICJhcnRpc3RzIiwgImFydGlzdF9ndWlkcyIsCiAgICAgICAgICAgICJhbGJ1bV9ndWlkIiwgImFsYnVtIiwgInJlbGVhc2VfZGF0ZSIsICJwbGF5X2NvdW50Il0KICAgIG91dCA9IFtdCiAgICBmb3Igcm93IGluIHJvd3M6CiAgICAgICAgZCA9IGRpY3QoemlwKGNvbHMsIHJvdykpCiAgICAgICAgb3V0LmFwcGVuZChkYWlseXJlYy5idWlsZF9sb2NhbF90cmFjayhkKSkKICAgIHJldHVybiBvdXQKCgpkZWYgX29ubGluZV9ob3QodXNlcl9ndWlkOiBzdHIpIC0+IGxpc3RbZGljdF06CiAgICAiIiLmjInku6PnkIYgcGxheV9oaXN0b3J5Lzx1c2VyPi5qc29uIOeahOWcqOe6v+aSreaUvuasoeaVsOmZjeW6j+OAgiIiIgogICAgaXRlbXMgPSBkYWlseXJlYy5sb2FkX29ubGluZV9wbGF5X2hpc3RvcnkodXNlcl9ndWlkKSBvciBbXQogICAgY291bnRzOiBDb3VudGVyID0gQ291bnRlcigpCiAgICBsYXRlc3Q6IGRpY3RbdHVwbGVbc3RyLCBzdHJdLCBkaWN0XSA9IHt9CiAgICBmb3IgaXQgaW4gaXRlbXM6CiAgICAgICAgdHIgPSBpdC5nZXQoInRyYWNrIikgaWYgaXNpbnN0YW5jZShpdC5nZXQoInRyYWNrIiksIGRpY3QpIGVsc2UgTm9uZQogICAgICAgIGlmIG5vdCB0cjoKICAgICAgICAgICAgY29udGludWUKICAgICAgICB0aXRsZSA9IHN0cih0ci5nZXQoInRpdGxlIikgb3IgdHIuZ2V0KCJuYW1lIikgb3IgIiIpLnN0cmlwKCkKICAgICAgICBhcnRpc3QgPSBzdHIodHIuZ2V0KCJhcnRpc3QiKSBvciAiIikuc3RyaXAoKQogICAgICAgIGlmIG5vdCB0aXRsZToKICAgICAgICAgICAgY29udGludWUKICAgICAgICBrZXkgPSAoX25vcm0odGl0bGUpLCBfbm9ybShhcnRpc3QpKQogICAgICAgIGNvdW50c1trZXldICs9IDEKICAgICAgICBsYXRlc3Rba2V5XSA9IHRyCiAgICBvcmRlcmVkID0gc29ydGVkKGNvdW50cywga2V5PWxhbWJkYSBrOiAoLWNvdW50c1trXSwga1swXSkpCiAgICByZXR1cm4gW2xhdGVzdFtrXSBmb3IgayBpbiBvcmRlcmVkWzozMF1dCgoKZGVmIF9xcV9ob3QoKSAtPiB0dXBsZVtsaXN0W2RpY3RdLCBzdHJdOgogICAgIiIi5ouJ5Y+WIFFRIOW3heWzsOamnMK354Ot5q2M5qac77yM6L+U5Zue5Y6f5aeL5puy55uu5p2h55uu77yI5Zyo57q/5Y+v5pKt5Yy56YWN55SxIGJyaWRnZSDlrozmiJDvvInjgIIiIiIKICAgIGhlYWRlcnMgPSB7IlVzZXItQWdlbnQiOiAiTW96aWxsYS81LjAiLCAiUmVmZXJlciI6ICJodHRwczovL3kucXEuY29tLyJ9CiAgICB0cnk6CiAgICAgICAgciA9IGh0dHB4LmdldChRUV9DSEFSVC5mb3JtYXQodG9waWQ9UVFfVE9QSUQpLCBoZWFkZXJzPWhlYWRlcnMsIHRpbWVvdXQ9OCkKICAgICAgICByLnJhaXNlX2Zvcl9zdGF0dXMoKQogICAgICAgIGRvYyA9IHIuanNvbigpCiAgICAgICAgc29uZ3MgPSAoKGRvYy5nZXQoImRhdGEiKSBvciB7fSkuZ2V0KCJzb25nbGlzdCIpKSBvciBbXQogICAgICAgIG91dCA9IFtdCiAgICAgICAgZm9yIGVudHJ5IGluIHNvbmdzWzozMF06CiAgICAgICAgICAgIGQgPSBlbnRyeS5nZXQoImRhdGEiKSBvciB7fQogICAgICAgICAgICB0aXRsZSA9IHN0cihkLmdldCgic29uZ25hbWUiKSBvciAiIikuc3RyaXAoKQogICAgICAgICAgICBpZiBub3QgdGl0bGU6CiAgICAgICAgICAgICAgICBjb250aW51ZQogICAgICAgICAgICBzaW5nZXJzID0gZC5nZXQoInNpbmdlciIpIG9yIFtdCiAgICAgICAgICAgIGFydGlzdCA9ICIvIi5qb2luKHN0cihzLmdldCgibmFtZSIpIG9yICIiKSBmb3IgcyBpbiBzaW5nZXJzIGlmIHMuZ2V0KCJuYW1lIikpCiAgICAgICAgICAgIG91dC5hcHBlbmQoewogICAgICAgICAgICAgICAgInRpdGxlIjogdGl0bGUsICJhcnRpc3QiOiBhcnRpc3QsCiAgICAgICAgICAgICAgICAiYWxidW0iOiBzdHIoZC5nZXQoImFsYnVtbmFtZSIpIG9yICIiKSwKICAgICAgICAgICAgICAgICJkdXJhdGlvbl9zIjogaW50KGQuZ2V0KCJpbnRlcnZhbCIpIG9yIDApLAogICAgICAgICAgICAgICAgImNoYXJ0X3JhbmsiOiBsZW4ob3V0KSArIDEsCiAgICAgICAgICAgIH0pCiAgICAgICAgIyDmppzljZXlkI3kvJjlhYjlj5YgdG9wTGlzdCDlhYPmlbDmja4KICAgICAgICBuYW1lID0gIlFRIOW3heWzsOamnMK354Ot5q2MIgogICAgICAgIHRyeToKICAgICAgICAgICAgcnIgPSBodHRweC5nZXQoUVFfUkFOS1MsIGhlYWRlcnM9aGVhZGVycywgdGltZW91dD02KQogICAgICAgICAgICBmb3IgdCBpbiAoKHJyLmpzb24oKS5nZXQoImRhdGEiKSBvciB7fSkuZ2V0KCJ0b3BMaXN0Iikgb3IgW10pOgogICAgICAgICAgICAgICAgaWYgaW50KHQuZ2V0KCJpZCIpIG9yIDApID09IFFRX1RPUElEOgogICAgICAgICAgICAgICAgICAgIG5hbWUgPSBzdHIodC5nZXQoInRvcFRpdGxlIikgb3IgbmFtZSkKICAgICAgICAgICAgICAgICAgICBicmVhawogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHBhc3MKICAgICAgICByZXR1cm4gb3V0LCBuYW1lCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGU6CiAgICAgICAgZGFpbHlyZWMubG9nZ2VyLndhcm5pbmcoImZuY2hhcnRzIHFxLWhvdCBmYWlsZWQ6ICVzIiwgZSkKICAgICAgICByZXR1cm4gW10sICJRUSDlt4Xls7DmppzCt+eDreatjCIKCgpkZWYgX21hdGNoX3Njb3JlKHdhbnQ6IGRpY3QsIGNhbmQ6IGRpY3QpIC0+IGZsb2F0OgogICAgd3QsIHdhID0gX25vcm0od2FudC5nZXQoInRpdGxlIikpLCBfbm9ybSh3YW50LmdldCgiYXJ0aXN0IikpCiAgICBjdCwgY2EgPSBfbm9ybShjYW5kLmdldCgidGl0bGUiKSksIF9ub3JtKGNhbmQuZ2V0KCJhcnRpc3QiKSkKICAgIGlmIG5vdCB3dCBvciBub3QgY3Q6CiAgICAgICAgcmV0dXJuIDAuMAogICAgc2NvcmUgPSAyLjAgaWYgd3QgPT0gY3QgZWxzZSAoMS4yIGlmIHd0IGluIGN0IG9yIGN0IGluIHd0IGVsc2UgMC4wKQogICAgaWYgbm90IHNjb3JlOgogICAgICAgIHJldHVybiAwLjAKICAgIGlmIHdhIGFuZCBjYSBhbmQgKHdhIGluIGNhIG9yIGNhIGluIHdhKToKICAgICAgICBzY29yZSArPSAxLjAKICAgIGlmIGNhbmQuZ2V0KCJzb3VyY2UiKSA9PSAia3V3byI6CiAgICAgICAgc2NvcmUgKz0gMC4yCiAgICByZXR1cm4gc2NvcmUKCgpkZWYgX3FxX21hdGNoX3dvcmtlcihyYXc6IGxpc3RbZGljdF0sIG5hbWU6IHN0cikgLT4gTm9uZToKICAgIGdsb2JhbCBfUVFfTUFUQ0hFRCwgX1FRX01BVENIX1RTCiAgICBtYXRjaGVkOiBsaXN0W2RpY3RdID0gW10KICAgIGZvciBzb25nIGluIHJhdzoKICAgICAgICBrdyA9IGYie3NvbmcuZ2V0KCd0aXRsZScpIG9yICcnfSB7c29uZy5nZXQoJ2FydGlzdCcpIG9yICcnfSIuc3RyaXAoKQogICAgICAgIGlmIG5vdCBrdzoKICAgICAgICAgICAgY29udGludWUKICAgICAgICB0cnk6CiAgICAgICAgICAgIHIgPSBodHRweC5nZXQoX0JSSURHRSArICIvc2VhcmNoIiwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICBwYXJhbXM9eyJrZXl3b3JkIjoga3csICJsaW1pdCI6IDV9LCB0aW1lb3V0PTUpCiAgICAgICAgICAgIGl0ZW1zID0gKHIuanNvbigpLmdldCgiaXRlbXMiKSBvciBbXSkgaWYgci5pc19zdWNjZXNzIGVsc2UgW10KICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBpdGVtcyA9IFtdCiAgICAgICAgYmVzdCA9IG1heChpdGVtcywga2V5PWxhbWJkYSBjOiBfbWF0Y2hfc2NvcmUoc29uZywgYykpIGlmIGl0ZW1zIGVsc2UgTm9uZQogICAgICAgIGlmIGJlc3QgaXMgbm90IE5vbmUgYW5kIF9tYXRjaF9zY29yZShzb25nLCBiZXN0KSA+PSAxLjI6CiAgICAgICAgICAgIGl0ZW0gPSBkaWN0KGJlc3QpCiAgICAgICAgICAgIGl0ZW1bImNoYXJ0X3JhbmsiXSA9IHNvbmcuZ2V0KCJjaGFydF9yYW5rIikKICAgICAgICAgICAgbWF0Y2hlZC5hcHBlbmQoaXRlbSkKICAgICAgICB3aXRoIF9MT0NLOgogICAgICAgICAgICBfUVFfTUFUQ0hFRCA9IGxpc3QobWF0Y2hlZCkKICAgICAgICAgICAgX1FRX01BVENIX1RTID0gdGltZS50aW1lKCkKICAgIHdpdGggX0xPQ0s6CiAgICAgICAgX1FRX01BVENIX1RTID0gdGltZS50aW1lKCkKCgpkZWYgX3FxX3Jlc29sdmVkKCkgLT4gdHVwbGVbbGlzdFtkaWN0XSwgc3RyXToKICAgIGdsb2JhbCBfUVFfV09SS0VSLCBfUVFfTUFUQ0hFRCwgX1FRX01BVENIX1RTCiAgICBub3cgPSB0aW1lLnRpbWUoKQogICAgd2l0aCBfTE9DSzoKICAgICAgICBpZiBfUVFfTUFUQ0hFRCBhbmQgbm93IC0gX1FRX01BVENIX1RTIDwgX1FRX1RUTDoKICAgICAgICAgICAgcmV0dXJuIGxpc3QoX1FRX01BVENIRUQpLCAiUVEg5beF5bOw5qacwrfng63mrYwiCiAgICAgICAgaWYgX1FRX1dPUktFUiBpcyBub3QgTm9uZSBhbmQgX1FRX1dPUktFUi5pc19hbGl2ZSgpOgogICAgICAgICAgICByZXR1cm4gbGlzdChfUVFfTUFUQ0hFRCksICJRUSDlt4Xls7DmppzCt+eDreatjCIKICAgIHJhdywgbmFtZSA9IF9xcV9ob3QoKQogICAgaWYgbm90IHJhdzoKICAgICAgICByZXR1cm4gW10sIG5hbWUKICAgIHdpdGggX0xPQ0s6CiAgICAgICAgX1FRX01BVENIRUQgPSBbXQogICAgICAgIF9RUV9NQVRDSF9UUyA9IG5vdwogICAgICAgIF9RUV9XT1JLRVIgPSB0aHJlYWRpbmcuVGhyZWFkKHRhcmdldD1fcXFfbWF0Y2hfd29ya2VyLCBhcmdzPShyYXcsIG5hbWUpLCBkYWVtb249VHJ1ZSkKICAgICAgICBfUVFfV09SS0VSLnN0YXJ0KCkKICAgIHJldHVybiBbXSwgbmFtZQoKCmRlZiB0cmFja3NfZm9yKGNoYXJ0X2lkOiBzdHIsIHVzZXJfZ3VpZDogc3RyLCBkYl9wYXRoOiBzdHIpIC0+IHR1cGxlW2xpc3RbZGljdF0sIHN0cl06CiAgICAiIiLov5Tlm54gKOabsuebruWIl+ihqCwg5qac5Y2V5ZCN56ewKe+8m+acrOWcsOadoeebruW3suaYr+WuouaIt+err+W9ouaAge+8jOWcqOe6v+adoeebrumcgCBhcHAucHkg6L2s5o2i44CCIiIiCiAgICBpZiBjaGFydF9pZC5zdGFydHN3aXRoKCJxcXBsOiIpOgogICAgICAgIHRyeToKICAgICAgICAgICAgcmV0dXJuIF9xcXBsX3RyYWNrcyhpbnQoY2hhcnRfaWRbNTpdKSkKICAgICAgICBleGNlcHQgVmFsdWVFcnJvcjoKICAgICAgICAgICAgcmV0dXJuIFtdLCAiIgogICAgbm93ID0gdGltZS50aW1lKCkKICAgIHR0bCA9IF9RUV9UVEwgaWYgY2hhcnRfaWQgPT0gInFxLWhvdCIgZWxzZSBfVFRMCiAgICBpZiBjaGFydF9pZCA9PSAicXEtaG90IjoKICAgICAgICByZXR1cm4gX3FxX3Jlc29sdmVkKCkKICAgIHdpdGggX0xPQ0s6CiAgICAgICAgaGl0ID0gX0NBQ0hFLmdldChjaGFydF9pZCkKICAgICAgICBpZiBoaXQgYW5kIG5vdyAtIGhpdFswXSA8IHR0bCBhbmQgKGNoYXJ0X2lkICE9ICJvbmxpbmUtaG90IiBvciBoaXRbMV0pOgogICAgICAgICAgICByZXR1cm4gaGl0WzFdLCBoaXRbMl0KICAgIGlmIGNoYXJ0X2lkID09ICJsb2NhbC10b3AiOgogICAgICAgIHRyYWNrcywgbmFtZSA9IF9sb2NhbF90b3AodXNlcl9ndWlkLCBkYl9wYXRoKSwgIuacrOWcsOeDreamnCIKICAgIGVsaWYgY2hhcnRfaWQgPT0gIm9ubGluZS1ob3QiOgogICAgICAgIHRyYWNrcywgbmFtZSA9IF9vbmxpbmVfaG90KHVzZXJfZ3VpZCksICLlnKjnur/ng63mppwiCiAgICBlbGlmIGNoYXJ0X2lkID09ICJxcS1ob3QiOgogICAgICAgIHRyYWNrcywgbmFtZSA9IF9xcV9yZXNvbHZlZCgpCiAgICBlbHNlOgogICAgICAgIHJldHVybiBbXSwgIiIKICAgIGlmIHRyYWNrczoKICAgICAgICB3aXRoIF9MT0NLOgogICAgICAgICAgICBfQ0FDSEVbY2hhcnRfaWRdID0gKG5vdywgdHJhY2tzLCBuYW1lKQogICAgcmV0dXJuIHRyYWNrcywgbmFtZQoKCmRlZiBjYXJkcyh1c2VyX2d1aWQ6IHN0ciwgZGJfcGF0aDogc3RyLCBmYWtlX2d1aWRfZm4sIGVuYWJsZWQ6IGxpc3Rbc3RyXSB8IE5vbmUgPSBOb25lKSAtPiBsaXN0W2RpY3RdOgogICAgIiIi5oyJ5ZCv55So55qE5YWl5Y+j6aG65bqP5rOo5YWl6aaW6aG15q2M5Y2V5Y2h54mH5YiX6KGo44CCIiIiCiAgICBvdXQgPSBbXQogICAgdHMgPSBpbnQodGltZS50aW1lKCkpCiAgICBpdGVtcyA9IGNhdGFsb2coKSBpZiBlbmFibGVkIGlzIE5vbmUgZWxzZSBbYyBmb3IgY2lkIGluIGVuYWJsZWQgZm9yIGMgaW4gY2F0YWxvZygpIGlmIGNbImlkIl0gPT0gY2lkXQogICAgaXRlbXMgPSBpdGVtcyArIFsKICAgICAgICB7ImlkIjogZFsiaWQiXSwgIm5hbWUiOiBkWyJuYW1lIl0sICJjb3VudCI6IGRbImNvdW50Il0sICJyZXNvbHZlZCI6IGRbInJlc29sdmVkIl19CiAgICAgICAgZm9yIGQgaW4gX3FxcGxfY2F0YWxvZygpCiAgICBdCiAgICBmb3IgYyBpbiBpdGVtczoKICAgICAgICB0cnk6CiAgICAgICAgICAgIGlmIHN0cihjWyJpZCJdKS5zdGFydHN3aXRoKCJxcXBsOiIpOgogICAgICAgICAgICAgICAgcGlkID0gaW50KGNbImlkIl1bNTpdKQogICAgICAgICAgICAgICAgdHJhY2tzLCBuYW1lID0gX3FxcGxfdHJhY2tzKHBpZCkKICAgICAgICAgICAgICAgIGNvdW50ID0gbGVuKHRyYWNrcykgb3IgKGMuZ2V0KCJjb3VudCIpIG9yIGMuZ2V0KCJyZXNvbHZlZCIpIG9yIDApCiAgICAgICAgICAgICAgICBjb3ZlciA9ICIiCiAgICAgICAgICAgICAgICBpZiB0cmFja3M6CiAgICAgICAgICAgICAgICAgICAgY292ZXIgPSBzdHIodHJhY2tzWzBdLmdldCgiY292ZXJfdXJsIikgb3IgdHJhY2tzWzBdLmdldCgiZ3VpZCIpIG9yICIiKQogICAgICAgICAgICAgICAgICAgIGlmIGNvdmVyLnN0YXJ0c3dpdGgoIm9ubGluZToiKToKICAgICAgICAgICAgICAgICAgICAgICAgY292ZXIgPSBmYWtlX2d1aWRfZm4oY292ZXIpCiAgICAgICAgICAgICAgICBvdXQuYXBwZW5kKHsKICAgICAgICAgICAgICAgICAgICAiZ3VpZCI6IGZha2VfZ3VpZF9mbihHVUlEX1BSRUZJWCArIGNbImlkIl0pLAogICAgICAgICAgICAgICAgICAgICJuYW1lIjogbmFtZSwKICAgICAgICAgICAgICAgICAgICAiY292ZXJJZCI6IGNvdmVyLAogICAgICAgICAgICAgICAgICAgICJjcmVhdGVkQXQiOiB0cywKICAgICAgICAgICAgICAgICAgICAidXBkYXRlZEF0IjogdHMsCiAgICAgICAgICAgICAgICAgICAgInRyYWNrQ291bnQiOiBjb3VudCwKICAgICAgICAgICAgICAgICAgICAiaXNEYWlseSI6IEZhbHNlLAogICAgICAgICAgICAgICAgfSkKICAgICAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgICAgIGlmIGNbImlkIl0gPT0gInFxLWhvdCI6CiAgICAgICAgICAgICAgICBfcXFfcmVzb2x2ZWQoKSAgIyDnoa7kv53lkI7lj7DljLnphY3lt7LlkK/liqgKICAgICAgICAgICAgICAgIGZha2UgPSBmYWtlX2d1aWRfZm4oR1VJRF9QUkVGSVggKyBjWyJpZCJdKQogICAgICAgICAgICAgICAgb3V0LmFwcGVuZCh7CiAgICAgICAgICAgICAgICAgICAgImd1aWQiOiBmYWtlLAogICAgICAgICAgICAgICAgICAgICJuYW1lIjogIlFRIOW3heWzsOamnMK354Ot5q2MIiwKICAgICAgICAgICAgICAgICAgICAiY292ZXJJZCI6ICIiLAogICAgICAgICAgICAgICAgICAgICJjcmVhdGVkQXQiOiB0cywKICAgICAgICAgICAgICAgICAgICAidXBkYXRlZEF0IjogdHMsCiAgICAgICAgICAgICAgICAgICAgInRyYWNrQ291bnQiOiAzMCwKICAgICAgICAgICAgICAgICAgICAiaXNEYWlseSI6IEZhbHNlLAogICAgICAgICAgICAgICAgfSkKICAgICAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgICAgIHRyYWNrcywgbmFtZSA9IHRyYWNrc19mb3IoY1siaWQiXSwgdXNlcl9ndWlkLCBkYl9wYXRoKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICAgICAgZGFpbHlyZWMubG9nZ2VyLndhcm5pbmcoImZuY2hhcnRzICVzIGZhaWxlZDogJXMiLCBjWyJpZCJdLCBlKQogICAgICAgICAgICBjb250aW51ZQogICAgICAgIGlmIG5vdCB0cmFja3M6CiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgcmVhbF9ndWlkID0gR1VJRF9QUkVGSVggKyBjWyJpZCJdCiAgICAgICAgY292ZXIgPSAiIgogICAgICAgIGZpcnN0ID0gdHJhY2tzWzBdCiAgICAgICAgaWYgY1siaWQiXSA9PSAibG9jYWwtdG9wIjoKICAgICAgICAgICAgY292ZXIgPSBzdHIoKGZpcnN0LmdldCgiYWxidW0iKSBvciB7fSkuZ2V0KCJjb3ZlcklkIikgb3IgZmlyc3QuZ2V0KCJndWlkIikgb3IgIiIpCiAgICAgICAgZWxzZToKICAgICAgICAgICAgY292ZXIgPSBzdHIoZmlyc3QuZ2V0KCJjb3Zlcl91cmwiKSBvciBmaXJzdC5nZXQoImd1aWQiKSBvciAiIikKICAgICAgICAgICAgaWYgY292ZXIuc3RhcnRzd2l0aCgib25saW5lOiIpOgogICAgICAgICAgICAgICAgY292ZXIgPSBmYWtlX2d1aWRfZm4oY292ZXIpCiAgICAgICAgb3V0LmFwcGVuZCh7CiAgICAgICAgICAgICJndWlkIjogZmFrZV9ndWlkX2ZuKHJlYWxfZ3VpZCksCiAgICAgICAgICAgICJuYW1lIjogbmFtZSwKICAgICAgICAgICAgImNvdmVySWQiOiBjb3ZlciwKICAgICAgICAgICAgImNyZWF0ZWRBdCI6IHRzLAogICAgICAgICAgICAidXBkYXRlZEF0IjogdHMsCiAgICAgICAgICAgICJ0cmFja0NvdW50IjogbGVuKHRyYWNrcyksCiAgICAgICAgICAgICJpc0RhaWx5IjogRmFsc2UsCiAgICAgICAgfSkKICAgIHJldHVybiBvdXQKCgpkZWYgX3FxcGxfd2F0Y2hfbG9vcCgpIC0+IE5vbmU6CiAgICAiIiLmr48gNSDnp5Lmiavmj4/lhbHkuqvnvJPlrZjnm67lvZXvvIzoh6rliqjkuLrmnKrljLnphY3nmoQgUVEg5q2M5Y2V5ZCv5Yqo5ZCO5Y+w5Yy56YWN44CCIiIiCiAgICB3aGlsZSBUcnVlOgogICAgICAgIHRyeToKICAgICAgICAgICAgZm9yIGQgaW4gX3FxcGxfY2F0YWxvZygpOgogICAgICAgICAgICAgICAgaWYgZC5nZXQoInJlc29sdmVkIik6CiAgICAgICAgICAgICAgICAgICAgY29udGludWUKICAgICAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgICAgICBwaWQgPSBpbnQoc3RyKGRbImlkIl0pLnNwbGl0KCI6IilbMV0pCiAgICAgICAgICAgICAgICBleGNlcHQgVmFsdWVFcnJvcjoKICAgICAgICAgICAgICAgICAgICBjb250aW51ZQogICAgICAgICAgICAgICAgd2l0aCBfTE9DSzoKICAgICAgICAgICAgICAgICAgICBidXN5ID0gcGlkIGluIF9RUVBMX1dPUktFUlMKICAgICAgICAgICAgICAgIGlmIG5vdCBidXN5OgogICAgICAgICAgICAgICAgICAgIF9xcXBsX3RyYWNrcyhwaWQpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgcGFzcwogICAgICAgIHRpbWUuc2xlZXAoNSkKCgp0aHJlYWRpbmcuVGhyZWFkKHRhcmdldD1fcXFwbF93YXRjaF9sb29wLCBuYW1lPSJmbmNoYXJ0cy1xcXBsLXdhdGNoIiwgZGFlbW9uPVRydWUpLnN0YXJ0KCkK
+"""fnmusic 自有榜单：本地热榜 / 在线热榜 / QQ 巅峰榜。
+
+数据源全部来自 fnmusic 自身（官方 music.db 播放统计、代理 play_history、
+QQ 音乐实时榜单），不依赖外部 Music 项目。曲目由 app.py 按本地/在线形态下发。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+from collections import Counter
+from urllib.parse import quote
+
+import httpx
+
+import recommend as dailyrec
+
+GUID_PREFIX = "fnchart:"
+QQ_RANKS = ("https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg"
+            "?format=json&g_tk=5381&platform=yqq&needNewCode=0")
+QQ_CHART = ("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg"
+            "?topid={topid}&format=json&page=detail&type=top&song_begin=0"
+            "&song_num=30&g_tk=5381&platform=yqq&needNewCode=0")
+QQ_TOPID = 26  # 巅峰榜·热歌榜（保留兼容）
+QQ_TOPLISTS = [
+    (26, "QQ 巅峰榜·热歌"),
+    (27, "QQ 巅峰榜·新歌"),
+    (62, "QQ 飙升榜"),
+    (4, "QQ 巅峰榜·流行指数"),
+    (5, "QQ 巅峰榜·内地"),
+    (3, "QQ 巅峰榜·欧美"),
+    (60, "QQ 抖音热歌榜"),
+    (58, "QQ 说唱榜"),
+    (59, "QQ 香港地区榜"),
+    (63, "QQ DJ舞曲榜"),
+    (65, "QQ 国风热歌榜"),
+    (72, "QQ 动漫音乐榜"),
+]
+QQ_TOPNAMES = dict(QQ_TOPLISTS)
+ENV_PATH = "/vol1/@appcenter/fnmusic-ext/repo/.env"
+OPS_LOG = "/vol1/@appcenter/fnmusic-ext/repo/logs/proxy-ops.log"
+
+
+def _allowed_sources() -> set[str]:
+    """读取 FNMUSIC_ONLINE_SOURCES 白名单，只保留用户启用的在线源。"""
+    try:
+        with open(ENV_PATH, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("FNMUSIC_ONLINE_SOURCES="):
+                    raw = line.split("=", 1)[1].strip().strip("'\"")
+                    if raw:
+                        return {x.strip().lower().removesuffix("musicclient")
+                                for x in raw.split(",") if x.strip()}
+    except OSError:
+        pass
+    return {"kuwo", "migu"}
+
+
+def _op_log(event: str, **fields) -> None:
+    try:
+        line = json.dumps({"ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                           "event": event, **fields}, ensure_ascii=False)
+        with open(OPS_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception:
+        pass
+
+
+_LOCK = threading.RLock()
+_CACHE: dict[str, tuple[float, list[dict], str]] = {}  # chart_id -> (ts, tracks, name)
+_TTL = 6 * 3600.0
+_QQ_TTL = 3600.0
+_BRIDGE = os.environ.get("FNMUSIC_FNCHARTS_BRIDGE", "http://127.0.0.1:8769")
+_QQ_MATCHED_MAP: dict[str, list[dict]] = {}
+_QQ_MATCH_TS_MAP: dict[str, float] = {}
+_QQ_WORKER_MAP: dict[str, threading.Thread] = {}
+_QQ_MATCHED: list[dict] = []  # 兼容旧引用
+_QQ_MATCH_TS = 0.0
+_QQ_WORKER: threading.Thread | None = None
+
+QQPL_DIR = os.environ.get(
+    "FNMUSIC_QQ_PLAYLIST_DIR",
+    "/vol1/@appcenter/fnmusic-ext/repo/cache/qq_playlists",
+)
+_QQPL_WORKERS: dict[int, threading.Thread] = {}
+
+
+def catalog() -> list[dict]:
+    out = [
+        {"id": "local-top", "name": "本地热榜", "desc": "按本地曲库播放次数排序"},
+        {"id": "online-hot", "name": "在线热榜", "desc": "按最近在线播放次数排序"},
+    ]
+    for topid, name in QQ_TOPLISTS:
+        cid = "qq-hot" if topid == QQ_TOPID else f"qq-top:{topid}"
+        out.append({"id": cid, "name": name, "desc": "QQ 音乐实时榜单", "topid": topid})
+    return out
+
+
+def entry_from_guid(guid: str) -> dict | None:
+    s = str(guid or "")
+    if not s.startswith(GUID_PREFIX):
+        return None
+    cid = s[len(GUID_PREFIX):]
+    hit = next((c for c in catalog() if c["id"] == cid), None)
+    if hit:
+        return hit
+    if cid.startswith("qqpl:"):
+        try:
+            pid = int(cid[5:])
+        except ValueError:
+            return None
+        doc = _qqpl_doc(pid)
+        if isinstance(doc, dict):
+            return {"id": cid, "name": str(doc.get("title") or f"QQ 歌单 {pid}")}
+    return None
+
+
+def _qqpl_path(pid: int) -> str:
+    return os.path.join(QQPL_DIR, f"{int(pid)}.json")
+
+
+def _qqpl_doc(pid: int) -> dict | None:
+    try:
+        return json.load(open(_qqpl_path(pid), encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _qqpl_write(pid: int, doc: dict) -> None:
+    path = _qqpl_path(pid)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _qqpl_catalog() -> list[dict]:
+    out = []
+    try:
+        names = os.listdir(QQPL_DIR)
+    except OSError:
+        return out
+    for fn in names:
+        if not fn.endswith(".json"):
+            continue
+        try:
+            pid = int(fn[:-5])
+        except ValueError:
+            continue
+        doc = _qqpl_doc(pid)
+        if not isinstance(doc, dict):
+            continue
+        out.append({
+            "id": f"qqpl:{pid}",
+            "name": str(doc.get("title") or f"QQ 歌单 {pid}"),
+            "count": len(doc.get("tracks") or []),
+            "resolved": len(doc.get("resolved") or []),
+            "ts": doc.get("ts") or 0,
+        })
+    return sorted(out, key=lambda d: -d["ts"])
+
+
+def _qqpl_match_worker(pid: int, raw: list[dict]) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(song: dict):
+        kw = f"{song.get('title') or ''} {song.get('artist') or ''}".strip()
+        if not kw:
+            return None
+        try:
+            r = httpx.get(_BRIDGE + "/search", params={"keyword": kw, "limit": 5}, timeout=5)
+            items = (r.json().get("items") or []) if r.is_success else []
+        except Exception:
+            items = []
+        allowed = _allowed_sources()
+        items = [c for c in items
+                 if str(c.get("source") or "").lower().removesuffix("musicclient") in allowed]
+        best = max(items, key=lambda c: _match_score(song, c)) if items else None
+        if best is not None and _match_score(song, best) >= 1.2:
+            item = dict(best)
+            item["chart_rank"] = song.get("chart_rank")
+            return item
+        return None
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(one, raw))
+        matched = [x for x in results if x]
+        with _LOCK:
+            doc = _qqpl_doc(pid)
+            if isinstance(doc, dict):
+                doc["resolved"] = matched
+                doc["resolved_ts"] = int(time.time())
+                _qqpl_write(pid, doc)
+        _op_log("qqpl_match_done", pid=pid, total=len(raw), matched=len(matched))
+    finally:
+        with _LOCK:
+            _QQPL_WORKERS.pop(pid, None)
+
+
+def _qqpl_tracks(pid: int) -> tuple[list[dict], str]:
+    doc = _qqpl_doc(pid)
+    if not isinstance(doc, dict):
+        return [], ""
+    title = str(doc.get("title") or f"QQ 歌单 {pid}")
+    raw = doc.get("tracks") or []
+    resolved = doc.get("resolved") or []
+    if resolved:
+        return resolved, title
+    if raw and pid not in _QQPL_WORKERS:
+        t = threading.Thread(target=_qqpl_match_worker, args=(pid, raw), daemon=True)
+        _QQPL_WORKERS[pid] = t
+        t.start()
+    return [], title
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", str(s or "").strip().lower())
+
+
+def _local_top(user_guid: str, db_path: str) -> list[dict]:
+    """按官方 music.db play_history.play_count 降序取本地曲目行。"""
+    uid = dailyrec.user_id_from_guid(db_path, user_guid)
+    if uid is None:
+        return []
+    sql = """
+        SELECT t.guid, t.title, t.year, t.disc_no, t.track_no, t.isrc,
+               t.duration_ms, t.is_cue, t.cover_guid,
+               af.path, af.suffix, af.size, af.bitrate, af.sample_rate,
+               af.bit_depth, af.channel, af.container, af.codec,
+               (SELECT GROUP_CONCAT(a.name, '/')
+                  FROM track_artist ta JOIN artist a ON a.id = ta.artist_id
+                 WHERE ta.track_id = t.id) AS artists,
+               (SELECT GROUP_CONCAT(a.guid, '/')
+                  FROM track_artist ta JOIN artist a ON a.id = ta.artist_id
+                 WHERE ta.track_id = t.id) AS artist_guids,
+               al.guid AS album_guid, al.name AS album, al.release_date,
+               ph.play_count
+          FROM play_history ph
+          JOIN track t ON t.id = ph.track_id
+          JOIN audio_file af ON af.id = t.audio_file_id
+          LEFT JOIN album al ON al.id = t.album_id
+         WHERE ph.user_id = ? AND t.is_audio_file_deleted = 0
+           AND t.is_admin_deleted = 0 AND af.is_physical_file_deleted = 0
+         ORDER BY ph.play_count DESC, ph.updated_at DESC
+         LIMIT 30
+    """
+    try:
+        with dailyrec._music_db(db_path) as con:
+            rows = con.execute(sql, (uid,)).fetchall()
+    except Exception as e:
+        dailyrec.logger.warning("fncharts local-top failed: %s", e)
+        return []
+    cols = ["guid", "title", "year", "disc_no", "track_no", "isrc", "duration_ms",
+            "is_cue", "cover_guid", "path", "suffix", "size", "bitrate", "sample_rate",
+            "bit_depth", "channel", "container", "codec", "artists", "artist_guids",
+            "album_guid", "album", "release_date", "play_count"]
+    out = []
+    for row in rows:
+        d = dict(zip(cols, row))
+        out.append(dailyrec.build_local_track(d))
+    return out
+
+
+def _online_hot(user_guid: str) -> list[dict]:
+    """按代理 play_history/<user>.json 的在线播放次数降序。"""
+    items = dailyrec.load_online_play_history(user_guid) or []
+    counts: Counter = Counter()
+    latest: dict[tuple[str, str], dict] = {}
+    for it in items:
+        tr = it.get("track") if isinstance(it.get("track"), dict) else None
+        if not tr:
+            continue
+        title = str(tr.get("title") or tr.get("name") or "").strip()
+        artist = str(tr.get("artist") or "").strip()
+        if not title:
+            continue
+        key = (_norm(title), _norm(artist))
+        counts[key] += 1
+        latest[key] = tr
+    ordered = sorted(counts, key=lambda k: (-counts[k], k[0]))
+    return [latest[k] for k in ordered[:30]]
+
+
+def _qq_hot(topid: int = QQ_TOPID) -> tuple[list[dict], str]:
+    """拉取指定 QQ 榜单，返回原始曲目条目（在线可播匹配由 bridge 完成）。"""
+    headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://y.qq.com/"}
+    default_name = QQ_TOPNAMES.get(topid, f"QQ 榜单 {topid}")
+    try:
+        r = httpx.get(QQ_CHART.format(topid=topid), headers=headers, timeout=8)
+        r.raise_for_status()
+        doc = r.json()
+        songs = doc.get("songlist") or ((doc.get("data") or {}).get("songlist")) or []
+        out = []
+        for entry in songs[:30]:
+            d = entry.get("data") or {}
+            title = str(d.get("songname") or "").strip()
+            if not title:
+                continue
+            singers = d.get("singer") or []
+            artist = "/".join(str(s.get("name") or "") for s in singers if s.get("name"))
+            out.append({
+                "title": title, "artist": artist,
+                "album": str(d.get("albumname") or ""),
+                "duration_s": int(d.get("interval") or 0),
+                "chart_rank": len(out) + 1,
+            })
+        name = default_name
+        try:
+            rr = httpx.get(QQ_RANKS, headers=headers, timeout=6)
+            for t in ((rr.json().get("data") or {}).get("topList") or []):
+                if int(t.get("id") or 0) == topid:
+                    name = str(t.get("topTitle") or name)
+                    break
+        except Exception:
+            pass
+        return out, name
+    except Exception as e:
+        dailyrec.logger.warning("fncharts qq chart %s failed: %s", topid, e)
+        return [], default_name
+
+
+def _match_score(want: dict, cand: dict) -> float:
+    wt, wa = _norm(want.get("title")), _norm(want.get("artist"))
+    ct, ca = _norm(cand.get("title")), _norm(cand.get("artist"))
+    if not wt or not ct:
+        return 0.0
+    score = 2.0 if wt == ct else (1.2 if wt in ct or ct in wt else 0.0)
+    if not score:
+        return 0.0
+    if wa and ca and (wa in ca or ca in wa):
+        score += 1.0
+    if cand.get("source") == "kuwo":
+        score += 0.2
+    return score
+
+
+def _qq_match_worker(raw: list[dict], name: str, cid: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(song: dict):
+        kw = f"{song.get('title') or ''} {song.get('artist') or ''}".strip()
+        if not kw:
+            return None
+        try:
+            r = httpx.get(_BRIDGE + "/search",
+                          params={"keyword": kw, "limit": 5}, timeout=5)
+            items = (r.json().get("items") or []) if r.is_success else []
+        except Exception:
+            items = []
+        allowed = _allowed_sources()
+        items = [c for c in items
+                 if str(c.get("source") or "").lower().removesuffix("musicclient") in allowed]
+        best = max(items, key=lambda c: _match_score(song, c)) if items else None
+        if best is not None and _match_score(song, best) >= 1.2:
+            item = dict(best)
+            item["chart_rank"] = song.get("chart_rank")
+            return item
+        return None
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            result = [x for x in pool.map(one, raw) if x]
+    finally:
+        with _LOCK:
+            _QQ_MATCHED_MAP[cid] = result
+            _QQ_MATCH_TS_MAP[cid] = time.time()
+            _QQ_WORKER_MAP.pop(cid, None)
+    _op_log("qq_chart_match_done", cid=cid, total=len(raw), matched=len(result),
+            sources=sorted(_allowed_sources()))
+
+
+def _qq_resolved(cid: str = "qq-hot") -> tuple[list[dict], str]:
+    topid = QQ_TOPID if cid == "qq-hot" else (int(cid.split(":")[1]) if cid.startswith("qq-top:") else QQ_TOPID)
+    default_name = QQ_TOPNAMES.get(topid, f"QQ 榜单 {topid}")
+    now = time.time()
+    with _LOCK:
+        matched = _QQ_MATCHED_MAP.get(cid, [])
+        ts = _QQ_MATCH_TS_MAP.get(cid, 0.0)
+        worker = _QQ_WORKER_MAP.get(cid)
+        if matched and now - ts < _QQ_TTL:
+            return list(matched), default_name
+        if worker is not None and worker.is_alive():
+            return list(matched), default_name
+    raw, name = _qq_hot(topid)
+    if not raw:
+        return [], name
+    with _LOCK:
+        _QQ_MATCHED_MAP[cid] = []
+        _QQ_MATCH_TS_MAP[cid] = now
+        t = threading.Thread(target=_qq_match_worker, args=(raw, name, cid), daemon=True)
+        _QQ_WORKER_MAP[cid] = t
+        t.start()
+    return [], name
+
+
+def tracks_for(chart_id: str, user_guid: str, db_path: str) -> tuple[list[dict], str]:
+    """返回 (曲目列表, 榜单名称)；本地条目已是客户端形态，在线条目需 app.py 转换。"""
+    if chart_id.startswith("qqpl:"):
+        try:
+            return _qqpl_tracks(int(chart_id[5:]))
+        except ValueError:
+            return [], ""
+    now = time.time()
+    ttl = _QQ_TTL if (chart_id == "qq-hot" or chart_id.startswith("qq-top:")) else _TTL
+    if chart_id == "qq-hot" or chart_id.startswith("qq-top:"):
+        return _qq_resolved(chart_id)
+    with _LOCK:
+        hit = _CACHE.get(chart_id)
+        if hit and now - hit[0] < ttl and (chart_id != "online-hot" or hit[1]):
+            return hit[1], hit[2]
+    if chart_id == "local-top":
+        tracks, name = _local_top(user_guid, db_path), "本地热榜"
+    elif chart_id == "online-hot":
+        tracks, name = _online_hot(user_guid), "在线热榜"
+    elif chart_id == "qq-hot":
+        tracks, name = _qq_resolved()
+    else:
+        return [], ""
+    if tracks:
+        with _LOCK:
+            _CACHE[chart_id] = (now, tracks, name)
+    return tracks, name
+
+
+def cards(user_guid: str, db_path: str, fake_guid_fn, enabled: list[str] | None = None) -> list[dict]:
+    """按启用的入口顺序注入首页歌单卡片列表。"""
+    out = []
+    ts = int(time.time())
+    items = catalog() if enabled is None else [c for cid in enabled for c in catalog() if c["id"] == cid]
+    items = items + [
+        {"id": d["id"], "name": d["name"], "count": d["count"], "resolved": d["resolved"]}
+        for d in _qqpl_catalog()
+    ]
+    for c in items:
+        try:
+            if str(c["id"]).startswith("qqpl:"):
+                pid = int(c["id"][5:])
+                tracks, name = _qqpl_tracks(pid)
+                count = len(tracks) or (c.get("count") or c.get("resolved") or 0)
+                cover = ""
+                if tracks:
+                    cover = str(tracks[0].get("cover_url") or tracks[0].get("guid") or "")
+                    if cover.startswith("online:"):
+                        cover = fake_guid_fn(cover)
+                out.append({
+                    "guid": fake_guid_fn(GUID_PREFIX + c["id"]),
+                    "name": name,
+                    "coverId": cover,
+                    "createdAt": ts,
+                    "updatedAt": ts,
+                    "trackCount": count,
+                    "isDaily": False,
+                })
+                continue
+            if c["id"] == "qq-hot" or str(c["id"]).startswith("qq-top:"):
+                _qq_resolved(c["id"])  # 确保后台匹配已启动
+                fake = fake_guid_fn(GUID_PREFIX + c["id"])
+                out.append({
+                    "guid": fake,
+                    "name": c["name"],
+                    "coverId": "",
+                    "createdAt": ts,
+                    "updatedAt": ts,
+                    "trackCount": 30,
+                    "isDaily": False,
+                })
+                continue
+            tracks, name = tracks_for(c["id"], user_guid, db_path)
+        except Exception as e:
+            dailyrec.logger.warning("fncharts %s failed: %s", c["id"], e)
+            continue
+        if not tracks:
+            continue
+        real_guid = GUID_PREFIX + c["id"]
+        cover = ""
+        first = tracks[0]
+        if c["id"] == "local-top":
+            cover = str((first.get("album") or {}).get("coverId") or first.get("guid") or "")
+        else:
+            cover = str(first.get("cover_url") or first.get("guid") or "")
+            if cover.startswith("online:"):
+                cover = fake_guid_fn(cover)
+        out.append({
+            "guid": fake_guid_fn(real_guid),
+            "name": name,
+            "coverId": cover,
+            "createdAt": ts,
+            "updatedAt": ts,
+            "trackCount": len(tracks),
+            "isDaily": False,
+        })
+    return out
+
+
+def _qqpl_watch_loop() -> None:
+    """每 5 秒扫描共享缓存目录，自动为未匹配的 QQ 歌单启动后台匹配。"""
+    while True:
+        try:
+            for d in _qqpl_catalog():
+                if d.get("resolved"):
+                    continue
+                try:
+                    pid = int(str(d["id"]).split(":")[1])
+                except ValueError:
+                    continue
+                with _LOCK:
+                    busy = pid in _QQPL_WORKERS
+                if not busy:
+                    _qqpl_tracks(pid)
+        except Exception:
+            pass
+        time.sleep(5)
+
+
+threading.Thread(target=_qqpl_watch_loop, name="fncharts-qqpl-watch", daemon=True).start()
