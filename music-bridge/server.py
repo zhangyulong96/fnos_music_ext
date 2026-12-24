@@ -266,7 +266,7 @@ def healthz():
         "internal_auth": bool(_INTERNAL_TOKEN),
         "cache_size": len(_ITEMS),
         "cache_entries": len(_SEARCH_CACHE),
-        "warmup": dict(_WARM_STATE),
+        "warmup": {**_WARM_STATE, "queue": len(_WARM_QUEUE)},
     }
 
 
@@ -307,15 +307,15 @@ def _query_sources(keyword: str, limit: int, sources: str) -> tuple[list[dict], 
 
 
 def _warmup_urls(items: list[dict]) -> None:
-    """后台预热搜索结果前几条直链，播放时 /internal/resolve 直接命中缓存。
+    """后台预热全部搜索结果的直链与歌词，点歌即命中缓存。
 
-    追加去重、最多 2 个 worker、队列上限 24，避免旧关键词积压或第三方限流。
+    最新搜索优先、最多 3 个 worker、单次最多 30 首，避免旧关键词积压。
     """
     global _WARM_BUSY
     with _LOCK:
         # 最新搜索优先：清空尚未开始的旧预热任务，用户当前结果先命中缓存
         _WARM_QUEUE.clear()
-        for it in items[:6]:
+        for it in items[:30]:
             sid = it["id"]
             if sid not in _URLS and sid not in _WARM_QUEUE:
                 _WARM_QUEUE.append(sid)
@@ -336,7 +336,7 @@ def _warm_loop() -> None:
                 return
             sid = _WARM_QUEUE.popleft()
         try:
-            _resolve_stream_url(sid, "lossless")
+            _warm_one(sid)
         except Exception:
             pass
 
@@ -350,6 +350,7 @@ def search(keyword: str = Query(..., min_length=1),
     with _LOCK:
         hit = _SEARCH_CACHE.get(key)
         if hit:
+            _warmup_urls(hit[1])
             return {"ok": True, "cached": True, "keyword": keyword, "items": hit[1],
                     "errors": {}, "engine": "music-bridge"}
     try:
@@ -434,6 +435,38 @@ def _resolve_stream_url(id: str, quality: str,
     with _LOCK:
         _URLS[id] = res
     return res
+
+
+@app.post("/internal/warmup")
+def internal_warmup(payload: dict[str, Any],
+                    x_internal_token: str | None = Header(None, alias="X-Internal-Token")):
+    _require_internal(x_internal_token)
+    global _WARM_BUSY
+    ids = payload.get("ids") or []
+    items = payload.get("items") or []
+    now = time.time()
+    with _LOCK:
+        for it in items[:60]:
+            sid = str(it.get("id") or "")
+            if sid and sid not in _ITEMS:
+                _ITEMS[sid] = {"item": {**it, "id": sid, "source": sid.split(":", 1)[0]},
+                               "keyword": "", "ts": now}
+        added = 0
+        for raw in ids[:60]:
+            sid = str(raw or "")
+            if sid.startswith("online:"):
+                sid = sid[len("online:"):]
+            if ":" not in sid:
+                continue
+            if sid not in _URLS and sid not in _WARM_QUEUE:
+                _WARM_QUEUE.append(sid)
+                added += 1
+        need = min(3 - _WARM_BUSY, len(_WARM_QUEUE))
+        if need > 0:
+            _WARM_BUSY += need
+    for _ in range(need):
+        threading.Thread(target=_warm_loop, daemon=True).start()
+    return {"ok": True, "queued": added, "queue": len(_WARM_QUEUE)}
 
 
 @app.get("/internal/resolve")
