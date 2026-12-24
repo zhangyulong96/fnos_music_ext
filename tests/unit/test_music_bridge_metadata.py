@@ -139,3 +139,58 @@ def test_qq_lyric_fallback_rejects_unrelated_song(monkeypatch):
     assert ms.lyric_for({
         "source": "kuwo", "id": "kuwo:1", "title": "シンカ", "artist": "Ado",
     }) == ""
+
+
+def test_kuwo_preview_only_falls_back_to_qq_playback(monkeypatch):
+    """酷我三源只剩试听片段时，播放取链接口按标题+歌手回退 QQ 音乐同曲直链。"""
+    ms = bridge.ms
+
+    def fake_resolve(rid, quality="lossless", exclude=None):
+        raise ms.SourceException("所有直链源均失败或只返回试听片段：haitangw: 仅返回试听片段")
+
+    monkeypatch.setattr(ms, "kuwo_resolve_url", fake_resolve)
+    monkeypatch.setattr(ms, "_qq_search_song", lambda title, artist, duration=0: {
+        "songmid": "0049wyRF4YeWqz", "songname": "Enough", "interval": 178,
+    })
+    monkeypatch.setattr(ms, "_qq_play_url",
+                        lambda mid, quality="lossless": ("http://aqqmusic.tc.qq.com/M5000049wyRF4YeWqz.mp3", "mp3"))
+    url, source, ext = ms.resolve_url({
+        "id": "kuwo:685593275", "source": "kuwo", "title": "Enough",
+        "artist": "周深", "duration_s": 178,
+    })
+    assert source == "qq"
+    assert ext == "mp3"
+    assert url.endswith("M5000049wyRF4YeWqz.mp3")
+
+
+def test_qq_play_url_skips_empty_320_and_uses_128_mp3(monkeypatch):
+    ms = bridge.ms
+    calls = []
+
+    def fake_post(url, payload, **kwargs):
+        assert url == "https://u.y.qq.com/cgi-bin/musicu.fcg"
+        fn = payload["req_1"]["param"]["filename"][0]
+        calls.append(fn)
+        if fn.startswith("M800"):
+            return {"req_1": {"code": 0, "data": {"sip": [], "midurlinfo": [{"purl": "", "errtype": ""}]}}}
+        return {"req_1": {"code": 0, "data": {
+            "sip": ["http://aqqmusic.tc.qq.com/"],
+            "midurlinfo": [{"purl": "M5000049wyRF4YeWqz.mp3?guid=10000&vkey=ok"}],
+        }}}
+
+    monkeypatch.setattr(ms, "_qq_post_json", fake_post)
+    url, ext = ms._qq_play_url("0049wyRF4YeWqz", "lossless")
+    assert calls == [
+        "M8000049wyRF4YeWqz0049wyRF4YeWqz.mp3",
+        "M5000049wyRF4YeWqz0049wyRF4YeWqz.mp3",
+    ]
+    assert ext == "mp3"
+    assert url == "http://aqqmusic.tc.qq.com/M5000049wyRF4YeWqz.mp3?guid=10000&vkey=ok"
+
+
+def test_qq_playback_does_not_match_other_artist(monkeypatch):
+    ms = bridge.ms
+    monkeypatch.setattr(ms, "_json", lambda url, **kw: {"data": {"song": {"list": [
+        {"songmid": "delta", "songname": "Enough", "singer": [{"name": "Delta Goodrem"}], "interval": 178},
+    ]}}})
+    assert ms._qq_search_song("Enough", "周深", 178) is None

@@ -36,6 +36,7 @@ FNMUSIC_MUSICDL_URL=http://127.0.0.1:8769
 ## 已知限制
 
 - 酷我直链三源并发探测（haitangw / lxmusicapi / nxinxz），拒绝 `/lx/resource/` 试听片段。
+- 酷我三源只剩试听片段或全部失败时，`/stream` 播放取链按「标题 + 歌手」匹配 QQ 音乐同曲，依次尝试 320k mp3 → 128k mp3 → m4a，返回 QQ 免费可播的全曲直链；只做播放回退，不改变搜索/榜单来源。
 
 ## 常驻预热与缓存
 

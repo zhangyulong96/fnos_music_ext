@@ -308,6 +308,8 @@ def _media_headers(source: str) -> dict[str, str]:
         h["Referer"] = "http://www.kuwo.cn/"
     elif source == "migu":
         h["Referer"] = "https://h5.nf.migu.cn/"
+    elif source == "qq":
+        h["Referer"] = "https://y.qq.com/"
     return h
 
 
@@ -481,7 +483,8 @@ def info(id: str = Query(..., min_length=1)):
 
 
 def _resolve_stream_url(id: str, quality: str,
-                        exclude: set[str] | list[str] | None = None) -> dict[str, Any]:
+                        exclude: set[str] | list[str] | None = None,
+                        refresh_qq: bool = False) -> dict[str, Any]:
     with _LOCK:
         cached = _URLS.get(id)
         if cached and time.time() - cached["ts"] <= _URL_TTL:
@@ -494,7 +497,7 @@ def _resolve_stream_url(id: str, quality: str,
     item = entry["item"]
     q = "128" if quality == "mp3" else "lossless"
     try:
-        url, source, ext = ms.resolve_url(item, q, exclude=exclude)
+        url, source, ext = ms.resolve_url(item, q, exclude=exclude, refresh_qq=refresh_qq)
     except Exception as exc:
         raise HTTPException(502, f"failed to resolve url for {id}: {exc}") from exc
     res = {"ts": time.time(), "url": url, "source": source,
@@ -632,6 +635,15 @@ def stream(id: str = Query(...),
     except HTTPException:
         with _LOCK:
             _URLS.pop(id, None)
+        if res.get("source") == "qq":
+            # QQ vkey 有时效，代理直链失败时重新取一次直链，不把 "qq" 当作失败源跳过。
+            try:
+                res = _resolve_stream_url(id, quality, refresh_qq=True)
+            except HTTPException:
+                with _LOCK:
+                    _URLS.pop(id, None)
+                raise
+            return _proxy_stream(res["url"], res["headers"], range_header)
         try:
             res = _resolve_stream_url(id, quality, exclude=[res.get("source")])
         except HTTPException:

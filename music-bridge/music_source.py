@@ -358,12 +358,162 @@ def migu_resolve_url(content_id: str, copyright_id: str = "", tone_flag: str = "
     return fallback, "migu-fallback", _ext_of(fallback, "mp3")
 
 
+def _qq_post_json(url: str, payload: dict, *, referer: str = "https://y.qq.com/",
+                  timeout: float = 4.0) -> dict:
+    headers = {
+        "User-Agent": UA,
+        "Referer": referer,
+        "Content-Type": "application/json;charset=UTF-8",
+        "Accept": "application/json, text/plain, */*",
+    }
+    try:
+        resp = _session().post(url, json=payload, headers=headers, timeout=timeout)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as exc:
+        raise SourceException(f"请求失败: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SourceException("响应格式异常")
+    return data
+
+
+def _qq_search_song(title: str, artist: str, duration: int = 0) -> dict | None:
+    """在 QQ 音乐搜索同曲，标题/歌手必须匹配，避免回退到翻唱或同名曲。"""
+    title = str(title or "").strip()
+    artist = str(artist or "").strip()
+    if not title:
+        return None
+    search = _json(
+        "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?"
+        + urlencode({"w": f"{title} {artist}".strip(), "format": "json", "p": 1, "n": 8}),
+        referer="https://y.qq.com/", timeout=3.0,
+    )
+    songs = (((search.get("data") or {}).get("song") or {}).get("list") or [])
+    want_title = _match_key(title)
+    want_base = _match_key(_base_title(title))
+    want_artist = _match_key(artist)
+    best, best_score = None, 0.0
+    for idx, song in enumerate(songs):
+        if not isinstance(song, dict) or not song.get("songmid"):
+            continue
+        cand_title = str(song.get("songname") or song.get("title") or "")
+        cand_key = _match_key(cand_title)
+        cand_base = _match_key(_base_title(cand_title))
+        if want_title and want_title == cand_key:
+            score = 3.0
+        elif want_base and want_base == cand_base:
+            score = 2.2
+        elif want_title and (want_title in cand_key or cand_key in want_title):
+            score = 1.6
+        else:
+            continue
+        if want_artist:
+            singers = song.get("singer") or []
+            cand_artist = _match_key(" ".join(
+                str(s.get("name") or "") for s in singers if isinstance(s, dict)
+            ))
+            if not cand_artist or not (want_artist in cand_artist or cand_artist in want_artist):
+                continue
+            score += 1.5
+        cand_duration = _int(song.get("interval"), 0)
+        if duration and cand_duration and abs(cand_duration - duration) > 20:
+            continue
+        score -= idx * 0.01
+        if score > best_score:
+            best, best_score = song, score
+    if best and best_score >= 1.6:
+        return best
+    return None
+
+
+def _qq_play_url(songmid: str, quality: str = "lossless") -> tuple[str, str]:
+    """取 QQ 音乐 vkey 直链；免费曲无 320k/flac 权限时逐档降级到 128k mp3/m4a。"""
+    if quality in ("128", "mp3", "standard"):
+        prefixes = [("M500", "mp3"), ("C400", "m4a"), ("M800", "mp3")]
+    else:
+        prefixes = [("M800", "mp3"), ("M500", "mp3"), ("C400", "m4a")]
+    last_err = ""
+    for prefix, ext in prefixes:
+        filename = f"{prefix}{songmid}{songmid}.{ext}"
+        payload = {
+            "req_1": {
+                "module": "vkey.GetVkeyServer",
+                "method": "CgiGetVkey",
+                "param": {
+                    "filename": [filename],
+                    "guid": "10000",
+                    "songmid": [songmid],
+                    "songtype": [0],
+                    "uin": "0",
+                    "loginflag": 1,
+                    "platform": "20",
+                },
+            },
+            "loginUin": "0",
+            "comm": {"uin": "0", "format": "json", "ct": 24, "cv": 0},
+        }
+        data = _qq_post_json("https://u.y.qq.com/cgi-bin/musicu.fcg", payload)
+        req = data.get("req_1") if isinstance(data.get("req_1"), dict) else {}
+        inner = req.get("data") if isinstance(req.get("data"), dict) else {}
+        infos = inner.get("midurlinfo") or []
+        info = infos[0] if infos and isinstance(infos[0], dict) else {}
+        purl = str(info.get("purl") or "")
+        sip = inner.get("sip") or []
+        if purl:
+            if purl.startswith("http"):
+                return purl, ext
+            if sip and str(sip[0]):
+                return str(sip[0]).rstrip("/") + "/" + purl.lstrip("/"), ext
+        last_err = str(info.get("errtype") or req.get("msg") or data.get("msg") or "")
+    raise SourceException(f"QQ 音乐无可用直链（{last_err or '可能需要登录或版权受限'}）")
+
+
+def _qq_play_for_item(item: dict, quality: str = "lossless") -> tuple[str, str, str]:
+    """酷我直链仅剩试听/失败时，按 标题+歌手 找 QQ 音乐同曲并取可播放直链。"""
+    title = str(item.get("title") or "").strip()
+    artist = str(item.get("artist") or "").strip()
+    if not title or not artist:
+        try:
+            detail = detail_for(item)
+        except Exception:
+            detail = {}
+        if isinstance(detail, dict):
+            title = title or str(detail.get("title") or "").strip()
+            artist = artist or str(detail.get("artist") or "").strip()
+            if title and not item.get("title"):
+                item["title"] = title
+            if artist and not item.get("artist"):
+                item["artist"] = artist
+    if not title:
+        raise SourceException("缺少曲名，无法匹配 QQ 音乐")
+    song = _qq_search_song(title, artist, _int(item.get("duration_s"), 0))
+    if not song:
+        who = f" - {artist}" if artist else ""
+        raise SourceException(f"QQ 音乐未找到同曲「{title}{who}」")
+    songmid = str(song.get("songmid") or "")
+    url, ext = _qq_play_url(songmid, quality)
+    return url, ext, songmid
+
+
 def resolve_url(item: dict, quality: str = "lossless",
-                exclude: set[str] | list[str] | None = None) -> tuple[str, str, str]:
+                exclude: set[str] | list[str] | None = None,
+                refresh_qq: bool = False) -> tuple[str, str, str]:
     src = item.get("source")
     rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
     if src == "kuwo":
-        return kuwo_resolve_url(rid, quality, exclude=exclude)
+        try:
+            if refresh_qq:
+                url, ext, _ = _qq_play_for_item(item, quality)
+                return url, "qq", ext
+            return kuwo_resolve_url(rid, quality, exclude=exclude)
+        except SourceException as exc:
+            if refresh_qq or "qq" in set(exclude or ()):
+                raise
+            try:
+                url, ext, _ = _qq_play_for_item(item, quality)
+            except Exception as qq_exc:
+                raise SourceException(f"{exc}；QQ 音乐回退失败：{qq_exc}") from qq_exc
+            return url, "qq", ext
     if src == "migu":
         return migu_resolve_url(rid, item.get("_copyright_id", ""), "SQ")
     raise SourceException(f"未知音源「{src}」")
