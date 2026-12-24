@@ -419,3 +419,21 @@ def cover_for(item: dict) -> str:
         rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
         return str(_kuwo_detail(rid).get("pic") or "")
     return ""
+
+
+def detail_for(item: dict) -> dict:
+    """冷启动/榜单点播时从平台详情补全缺失的标题、歌手、专辑、封面和时长。"""
+    if str(item.get("source") or "") == "kuwo":
+        rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
+        info = _kuwo_detail(rid).get("songinfo") or {}
+        if not isinstance(info, dict):
+            return {}
+        duration = _int(info.get("duration"), 0)
+        return {
+            "title": str(info.get("songName") or "").strip(),
+            "artist": str(info.get("artist") or "").strip(),
+            "album": str(info.get("album") or "").strip(),
+            "cover_url": str(info.get("pic") or "").strip(),
+            "duration_s": float(duration) if duration else None,
+        }
+    return {}

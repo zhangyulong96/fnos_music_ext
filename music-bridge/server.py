@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import glob
 import json
+import re
 import secrets
 import threading
 import time
@@ -103,6 +104,60 @@ def _ensure_item(song_id: str) -> dict | None:
             return entry["item"]
         _ITEMS[song_id] = {"item": item, "keyword": "", "ts": time.time()}
     return item
+
+
+def _merge_item_fields(existing: dict, incoming: dict, *, overwrite: bool = False) -> dict:
+    """把新拿到的曲目元数据并入缓存条目，空值不覆盖已有真实字段。
+
+    overwrite=True 用于新鲜搜索结果（更新已知展示信息），仍保留删除不掉的内部字段；
+    overwrite=False 用于榜单/收藏预热（只补空缺，幂等）。
+    """
+    if not isinstance(incoming, dict):
+        return existing
+    for key, value in incoming.items():
+        if value is None or value == "" or value == [] or value == {}:
+            continue
+        if overwrite or key.startswith("_") or not existing.get(key):
+            existing[key] = value
+    return existing
+
+
+def _fill_from_lyric_header(item: dict, lyric: str) -> None:
+    """标题或歌手仍缺失时，用 LRC 首行「歌名 - 歌手」头补齐（平台常见形态）。"""
+    title = str(item.get("title") or "").strip()
+    artist = str(item.get("artist") or "").strip()
+    if (title and artist) or not lyric:
+        return
+    for raw in lyric.splitlines()[:8]:
+        line = re.sub(r"^\s*\[[^\]]*\]\s*", "", raw).strip()
+        if not line:
+            continue
+        match = re.match(r"^(.+?)\s+-\s+(.+)$", line)
+        if not match:
+            break
+        head, tail = match.group(1).strip(), match.group(2).strip()
+        if not title and not artist:
+            item["title"], item["artist"] = head, tail
+        elif title and not artist and head == title:
+            item["artist"] = tail
+        elif artist and not title and tail == artist:
+            item["title"] = head
+        break
+
+
+def _enrich_item(item: dict, lyric: str = "") -> None:
+    """补全缓存条目缺失的元数据：平台详情优先，歌词头兜底。"""
+    detail = {}
+    try:
+        detail = ms.detail_for(item) or {}
+    except Exception:
+        detail = {}
+    if isinstance(detail, dict):
+        for key in ("title", "artist", "album", "cover_url", "duration_s"):
+            value = detail.get(key)
+            if value and not item.get(key):
+                item[key] = value
+    _fill_from_lyric_header(item, lyric)
 
 
 def _load_cache() -> None:
@@ -358,10 +413,16 @@ def search(keyword: str = Query(..., min_length=1),
     except Exception as exc:
         raise HTTPException(502, str(exc)) from exc
     now = time.time()
-    public = [_public(it) for it in items]
     with _LOCK:
         for it in items:
-            _ITEMS[it["id"]] = {"item": it, "keyword": keyword.strip(), "ts": now}
+            entry = _ITEMS.get(it["id"])
+            if isinstance(entry, dict) and isinstance(entry.get("item"), dict):
+                _merge_item_fields(entry["item"], it, overwrite=True)
+                entry["keyword"] = keyword.strip()
+                entry["ts"] = now
+            else:
+                _ITEMS[it["id"]] = {"item": it, "keyword": keyword.strip(), "ts": now}
+        public = [_public((_ITEMS.get(it["id"]) or {}).get("item") or it) for it in items]
         _SEARCH_CACHE[key] = (now, public)
     _warmup_urls(items)
     return {"ok": True, "cached": False, "keyword": keyword, "items": public,
@@ -388,6 +449,9 @@ def info(id: str = Query(..., min_length=1)):
         with _LOCK:
             _LYRICS[id] = (time.time(), lyric)
     pub = _public(item)
+    if not pub.get("title") or not pub.get("artist"):
+        _enrich_item(item, lyric)
+        pub = _public(item)
     if not pub.get("cover_url"):
         cover = ms.cover_for(item)
         if cover:
@@ -448,9 +512,14 @@ def internal_warmup(payload: dict[str, Any],
     with _LOCK:
         for it in items[:60]:
             sid = str(it.get("id") or "")
-            if sid and sid not in _ITEMS:
-                _ITEMS[sid] = {"item": {**it, "id": sid, "source": sid.split(":", 1)[0]},
-                               "keyword": "", "ts": now}
+            if sid:
+                incoming = {**it, "id": sid, "source": it.get("source") or sid.split(":", 1)[0]}
+                entry = _ITEMS.get(sid)
+                if isinstance(entry, dict) and isinstance(entry.get("item"), dict):
+                    _merge_item_fields(entry["item"], incoming, overwrite=False)
+                    entry["ts"] = now
+                else:
+                    _ITEMS[sid] = {"item": incoming, "keyword": "", "ts": now}
         added = 0
         for raw in ids[:60]:
             sid = str(raw or "")

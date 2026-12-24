@@ -38,10 +38,12 @@ def asgi_audio():
 
 
 @pytest.fixture(autouse=True)
-def _isolate_online_playback(monkeypatch):
+def _isolate_online_playback(monkeypatch, tmp_path):
     from proxy import app as pa
 
     monkeypatch.setattr(pa, "_ONLINE_PLAYBACK", OrderedDict())
+    # 在线曲目伪装 id 的落盘映射按用例隔离，别写进真实运行目录或跨用例污染
+    monkeypatch.setattr(pa, "_FAKE_GUID_REGISTRY_PATH", str(tmp_path / "fake_guid_registry.jsonl"))
 
 
 @pytest.fixture(scope="session", autouse=True)

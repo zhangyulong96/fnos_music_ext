@@ -5308,7 +5308,102 @@ def merge_online_tracks(
 
 _FAKE_GUID_REVERSE: dict[str, str] = {}
 _REGISTRY_WARMED = False
+_FAKE_GUID_REGISTRY_PATH = (
+    os.environ.get("FNMUSIC_FAKE_GUID_REGISTRY", "").strip()
+    or os.path.join(_HOME, "fake_guid_registry.jsonl")
+)
+_FAKE_GUID_PERSIST_MAX = 50000
+_FAKE_GUID_PERSIST_LOCK = threading.RLock()
+_FAKE_GUID_LOADED = False
+_FAKE_GUID_PERSIST_COUNT = 0
 _ONLINE_ID_RE = re.compile(r"online:[A-Za-z0-9_:\-]+")
+
+
+def _valid_fake_guid_mapping(fake: object, real: object) -> bool:
+    if not isinstance(fake, str) or not isinstance(real, str):
+        return False
+    if not re.fullmatch(r"[0-9a-f]{32}", fake):
+        return False
+    if not real.startswith("online:") or any(ch in real for ch in "\r\n\t\0"):
+        return False
+    return hashlib.md5(f"fnmusic-ext::{real}".encode()).hexdigest() == fake
+
+
+def _rewrite_fake_guid_registry_locked() -> None:
+    """把磁盘日志压缩成最近 N 条有效映射（调用方持有锁）。"""
+    global _FAKE_GUID_PERSIST_COUNT
+    path = _FAKE_GUID_REGISTRY_PATH
+    entries = list(_FAKE_GUID_REVERSE.items())[-_FAKE_GUID_PERSIST_MAX:]
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            for fake, real in entries:
+                if _valid_fake_guid_mapping(fake, real):
+                    fp.write(json.dumps({"fake": fake, "real": real}, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+        _FAKE_GUID_PERSIST_COUNT = len(entries)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _load_fake_guid_registry_persisted(force: bool = False) -> int:
+    """启动/首次解码时恢复 fake→real 映射，覆盖仅出现在榜单/搜索里的旧 id。"""
+    global _FAKE_GUID_LOADED, _FAKE_GUID_PERSIST_COUNT
+    with _FAKE_GUID_PERSIST_LOCK:
+        if _FAKE_GUID_LOADED and not force:
+            return 0
+        _FAKE_GUID_LOADED = True
+        path = _FAKE_GUID_REGISTRY_PATH
+        try:
+            with open(path, "r", encoding="utf-8") as fp:
+                lines = fp.read().splitlines()
+        except OSError:
+            return 0
+        entries: dict[str, str] = {}
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            fake, real = row.get("fake"), row.get("real")
+            if _valid_fake_guid_mapping(fake, real):
+                entries[fake] = real
+        restored = 0
+        for fake, real in entries.items():
+            if fake not in _FAKE_GUID_REVERSE:
+                _FAKE_GUID_REVERSE[fake] = real
+                restored += 1
+        _FAKE_GUID_PERSIST_COUNT = len(entries)
+        if len(lines) > _FAKE_GUID_PERSIST_MAX:
+            try:
+                _rewrite_fake_guid_registry_locked()
+            except OSError as e:
+                logger.debug("fake guid registry compact failed: %s", type(e).__name__)
+        return restored
+
+
+def _persist_fake_guid_mapping_locked(fake: str, real_guid: str) -> None:
+    global _FAKE_GUID_PERSIST_COUNT
+    if not _valid_fake_guid_mapping(fake, real_guid):
+        return
+    path = _FAKE_GUID_REGISTRY_PATH
+    try:
+        if _FAKE_GUID_PERSIST_COUNT >= _FAKE_GUID_PERSIST_MAX:
+            _rewrite_fake_guid_registry_locked()
+            return
+        directory = os.path.dirname(path) or "."
+        os.makedirs(directory, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fp:
+            fp.write(json.dumps({"fake": fake, "real": real_guid}, ensure_ascii=False) + "\n")
+        _FAKE_GUID_PERSIST_COUNT += 1
+    except OSError as e:
+        logger.debug("fake guid registry persist failed: %s", type(e).__name__)
 
 
 def fake_official_guid(real_guid: str) -> str:
@@ -5319,7 +5414,14 @@ def fake_official_guid(real_guid: str) -> str:
     客户端自身持有的一致，因此所有下发的在线 id 必须统一伪装成官方形态。
     """
     fake = hashlib.md5(f"fnmusic-ext::{real_guid}".encode()).hexdigest()
-    _FAKE_GUID_REVERSE.setdefault(fake, real_guid)
+    with _FAKE_GUID_PERSIST_LOCK:
+        _load_fake_guid_registry_persisted()
+        known = _FAKE_GUID_REVERSE.get(fake)
+        if known is None:
+            _FAKE_GUID_REVERSE[fake] = real_guid
+            _persist_fake_guid_mapping_locked(fake, real_guid)
+        elif known != real_guid:
+            _FAKE_GUID_REVERSE[fake] = real_guid
     return fake
 
 
@@ -5783,6 +5885,12 @@ def ensure_registry_warm() -> None:
     if _REGISTRY_WARMED:
         return
     _REGISTRY_WARMED = True
+    # 先恢复落盘映射：榜单/搜索结果只存在于客户端内存，重启后无法从快照重建。
+    # force=True 让测试模拟“清空内存注册表”时也能重新读回。
+    try:
+        _load_fake_guid_registry_persisted(force=True)
+    except Exception as e:
+        logger.debug("fake guid registry restore failed: %s", type(e).__name__)
     for directory in (CONF.get("fav_dir") or os.path.join(_HOME, "online_favorites"),
                       CONF.get("plt_dir") or os.path.join(_HOME, "playlist_tracks"),
                       dailyrec.play_history_dir(),
@@ -13011,6 +13119,32 @@ async def lyric_list(request: Request, subpath: str = ""):
     return JSONResponse(content=disguise_client_json(build_lyric_list_payload(guid, lyric_text)))
 
 
+def _fill_online_meta_from_lyric(data: dict) -> None:
+    """标题/歌手缺失时用 LRC 首行（酷我常见的「歌名 - 歌手」头）补齐。"""
+    if not isinstance(data, dict):
+        return
+    title = str(data.get("title") or "").strip()
+    artist = str(data.get("artist") or "").strip()
+    if title and artist:
+        return
+    lyric = str(data.get("lyric") or "")
+    for raw in lyric.splitlines()[:8]:
+        line = re.sub(r"^\s*\[[^\]]*\]\s*", "", raw).strip()
+        if not line:
+            continue
+        match = re.match(r"^(.+?)\s+-\s+(.+)$", line)
+        if not match:
+            break
+        head, tail = match.group(1).strip(), match.group(2).strip()
+        if not title and not artist:
+            data["title"], data["artist"] = head, tail
+        elif title and not artist and head == title:
+            data["artist"] = tail
+        elif artist and not title and tail == artist:
+            data["title"] = head
+        break
+
+
 @app.get("/music/api/v1/track/lyrics")
 @app.get("/music/api/v1/track/lyrics/{subpath:path}")
 @app.get("/music/api/v1/detail/lyrics/{subpath:path}")
@@ -13100,10 +13234,20 @@ async def track_metadata(request: Request, subpath: str = ""):
             for key in ("title", "artist", "album", "cover_url", "duration_s"):
                 if not data.get(key) and meta.get(key):
                     data[key] = meta[key]
+        if isinstance(data, dict):
+            _fill_online_meta_from_lyric(data)
+            title, artist, album = _tag_fields(data)
+            if _online_meta_worthy(str(guid), title, artist):
+                register_online_meta_one(
+                    guid, title, artist, album,
+                    data.get("duration_s"), data.get("cover_url"), media=data,
+                )
     data = data or stub_online_info(guid)
     cached_lyric = read_lyric_cache(guid)
     if cached_lyric:
         data = {**data, "lyric": cached_lyric}
+        if str(guid).startswith("online:"):
+            _fill_online_meta_from_lyric(data)
     elif data.get("lyric"):
         await asyncio.to_thread(write_lyric_cache,
             guid,
@@ -18191,6 +18335,19 @@ async def event_report(request: Request):
                                 title = title or s_title
                                 artist = artist or s_artist
                                 album = album or s_album
+                    if not title or not artist or not album:
+                        # 冷启动/重启后搜索会话与列表缓存可能为空，退到已登记的在线元数据
+                        meta = _online_meta_get(guid) or {}
+                        title = title or str(meta.get("title") or "").strip()
+                        artist = artist or str(meta.get("artist") or "").strip()
+                        album = album or str(meta.get("album") or "").strip()
+                    if not title or not artist:
+                        cached_lyric = read_lyric_cache(guid) or ""
+                        if cached_lyric:
+                            lyric_meta = {"lyric": cached_lyric}
+                            _fill_online_meta_from_lyric(lyric_meta)
+                            title = title or str(lyric_meta.get("title") or "").strip()
+                            artist = artist or str(lyric_meta.get("artist") or "").strip()
                     cached = find_cache_file(guid)
                     if cached and (not title or not artist):
                         base = os.path.splitext(os.path.basename(cached))[0]
