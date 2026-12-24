@@ -7554,7 +7554,9 @@ async def search_track(request: Request):
                 task.cancel()
     local_list = ensure_search_list(upstream_json)
     local_keys = {(title_from_track(x), artist_from_track(x)) for x in local_list}
-    total_online = sum(1 for x in entry["items"] if (title_from_track(x), artist_from_track(x)) not in local_keys)
+    total_online = sum(1 for x in entry["items"]
+                           if (title_from_track(x), artist_from_track(x)) not in local_keys
+                           and _source_enabled(online_guid_from_item(x)))
     original_total = upstream_json.get("data", {}).get("total", len(local_list))
     if not isinstance(original_total, int):
         original_total = len(local_list)
@@ -7575,11 +7577,13 @@ async def search_track(request: Request):
         need_end = max(0, page * size - original_total)
         if need_end > len(entry["items"]):
             await _wait_deep_pages(request, keyword, entry, need_end)
-            total_online = sum(1 for x in entry["items"] if (title_from_track(x), artist_from_track(x)) not in local_keys)
+            total_online = sum(1 for x in entry["items"]
+                           if (title_from_track(x), artist_from_track(x)) not in local_keys
+                           and _source_enabled(online_guid_from_item(x)))
     # 本地优先全局布局：本地条目占据全局前 local_total 位，在线条目紧随其后。
     # 本页在线切片 = 全局分页区间与在线区间的交集；纯本地页（区间未触及在线段）
     # 在线切片为空，上游结果原样透传，只有 total 计入在线条数驱动客户端继续翻页。
-    selected = _online_window(entry, page, size, original_total)
+    selected = _online_window(entry, page, size, original_total, local_keys)
     diagnostic.update(outcome="abandoned" if entry.get("abandoned") else
                       "superseded" if entry.get("superseded") else "merged",
                       local=len(local_list), online_pool=total_online,
@@ -7712,7 +7716,8 @@ async def _aggregate_search(request: Request, keyword: str, entry: dict) -> None
                 entry["partial"] = True
 
 
-def _online_window(entry: dict, page: int, size: int, local_total: int) -> list[dict]:
+def _online_window(entry: dict, page: int, size: int, local_total: int,
+                   local_keys: set | None = None) -> list[dict]:
     """本地优先布局下取本页的在线切片。
 
     全局布局：[本地 0..local_total) [在线 local_total..local_total+len(items))。
@@ -7726,8 +7731,10 @@ def _online_window(entry: dict, page: int, size: int, local_total: int) -> list[
     end = max(0, end_global - local_total)
     if start >= end:
         return []
-    window = [item for item in entry["items"][start:end] if _source_enabled(online_guid_from_item(item))]
-    return window
+    pool = [item for item in entry["items"]
+            if (not local_keys or (title_from_track(item), artist_from_track(item)) not in local_keys)
+            and _source_enabled(online_guid_from_item(item))]
+    return pool[start:end]
 
 
 def _deep_sources_available(entry: dict) -> bool:
@@ -13088,6 +13095,11 @@ async def track_metadata(request: Request, subpath: str = ""):
         data = _selected_media_metadata(tag_info, selected)
     else:
         data = await _online_info(request, guid)
+        meta = _online_meta_for_request(request, guid) or {}
+        if isinstance(data, dict) and meta:
+            for key in ("title", "artist", "album", "cover_url", "duration_s"):
+                if not data.get(key) and meta.get(key):
+                    data[key] = meta[key]
     data = data or stub_online_info(guid)
     cached_lyric = read_lyric_cache(guid)
     if cached_lyric:
@@ -15463,7 +15475,38 @@ async def playlist_batch_detail(request: Request):
     return response
 
 
+def _schedule_chart_warmup(request: Request, objs: list[dict]) -> None:
+    """点进榜单后后台预热整榜在线直链与歌词，不阻塞列表响应。"""
+    ids = []
+    for obj in objs:
+        g = str(obj.get("guid") or "")
+        if g.startswith("online:kuwo:") or g.startswith("online:migu:"):
+            ids.append(g[len("online:"):])
+    if not ids:
+        return
+    token = _direct_internal_token()
+    url = str(CONF.get("musicdl_url") or "http://127.0.0.1:8769").rstrip("/") + "/internal/warmup"
+    if not token:
+        return
+
+    async def _run():
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(url, json={"ids": ids[:60]},
+                                         headers={"X-Internal-Token": token})
+                if resp.status_code != 200:
+                    logger.warning("榜单预热被拒: status=%s", resp.status_code)
+        except Exception as exc:
+            logger.debug("榜单预热失败: %s", exc)
+
+    try:
+        asyncio.get_running_loop().create_task(_run())
+    except RuntimeError:
+        pass
+
+
 @app.get("/music/api/v1/track/playlist-detail/list")
+
 async def playlist_track_list(request: Request):
     guid = str(
         request.query_params.get("playlistGUID")
@@ -15505,6 +15548,7 @@ async def playlist_track_list(request: Request):
         if size < 1:
             size = 50
         start = (page - 1) * size
+        _schedule_chart_warmup(request, objs)
         return JSONResponse(content=disguise_client_json({
             "code": 0, "msg": "ok",
             "data": {"list": objs[start:start + size], "total": len(objs), "sort": request.query_params.get("sort") or ""},
