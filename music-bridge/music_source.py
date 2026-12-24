@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlencode
@@ -21,6 +22,17 @@ TIMEOUT = 8.0
 
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": UA})
+_TLS = threading.local()
+
+
+def _session() -> requests.Session:
+    """每线程独立 Session：requests.Session 非线程安全，并发搜索会互相污染。"""
+    s = getattr(_TLS, "s", None)
+    if s is None:
+        s = requests.Session()
+        s.headers.update({"User-Agent": UA})
+        _TLS.s = s
+    return s
 
 
 class SourceException(Exception):
@@ -33,7 +45,7 @@ def _get(url: str, *, headers: dict | None = None, referer: str = "", timeout: f
         h["Referer"] = referer
     if headers:
         h.update(headers)
-    r = SESSION.get(url, headers=h, timeout=timeout)
+    r = _session().get(url, headers=h, timeout=timeout)
     r.raise_for_status()
     return r.content
 
@@ -257,7 +269,7 @@ def kuwo_resolve_url(rid: str, quality: str = "lossless") -> tuple[str, str, str
     def haitangw() -> tuple[str, str, str]:
         url = "https://musicapi.haitangw.net/music/kw.php?" + urlencode({
             "id": rid, "level": quality, "type": "json"})
-        body = _json(url, timeout=3.0)
+        body = _json(url, timeout=1.2)
         u = str((body.get("data") or {}).get("url") or "")
         if not u.startswith("http"):
             raise SourceException(_refusal(body))
@@ -272,7 +284,7 @@ def kuwo_resolve_url(rid: str, quality: str = "lossless") -> tuple[str, str, str
             "X-Request-Key": "share-v3",
             "Content-Type": "application/json",
             "User-Agent": "lx-music-request/2.6.0",
-        }, timeout=3.0)
+        }, timeout=1.2)
         u = str(body.get("url") or "")
         if not u.startswith("http"):
             raise SourceException(_refusal(body))
@@ -284,9 +296,9 @@ def kuwo_resolve_url(rid: str, quality: str = "lossless") -> tuple[str, str, str
         url = "http://music.nxinxz.com/kw.php?" + urlencode({
             "id": rid, "level": quality, "type": "json"})
         last_err = "无 url"
-        for attempt in range(2):
+        for attempt in range(1):
             try:
-                body = _json(url, timeout=5.0)
+                body = _json(url, timeout=1.8)
                 u = str((body.get("data") or {}).get("url") or "")
                 if u.startswith("http"):
                     if _is_kuwo_preview(u):
@@ -355,14 +367,27 @@ def resolve_url(item: dict, quality: str = "lossless") -> tuple[str, str, str]:
 # 歌词（按平台补 LRC，取不到返回空串，不影响播放）
 # ---------------------------------------------------------------------------
 
+def _kuwo_detail(rid: str) -> dict:
+    """酷我曲目详情：m 站优先（www 站常被限流返回 status=301）。"""
+    qs = urlencode({"musicId": rid})
+    for host in ("https://m.kuwo.cn", "http://www.kuwo.cn"):
+        try:
+            data = _json(f"{host}/newh5/singles/songinfoandlrc?" + qs,
+                         referer="http://www.kuwo.cn/", timeout=3.0)
+            d = data.get("data")
+            if isinstance(d, dict) and d:
+                return d
+        except Exception:
+            pass
+    return {}
+
+
 def lyric_for(item: dict) -> str:
     src = item.get("source")
     rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
     try:
         if src == "kuwo":
-            data = _json("http://www.kuwo.cn/newh5/singles/songinfoandlrc?" + urlencode({"musicId": rid}),
-                         referer="http://www.kuwo.cn/", timeout=5.0)
-            rows = (data.get("data") or {}).get("lrclist") or []
+            rows = _kuwo_detail(rid).get("lrclist") or []
             return "\n".join(f"[{float(r.get('time', 0)):.2f}]{r.get('lineLyric', '')}" for r in rows)
         if src == "migu":
             data = _migu_get("https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/sub/getlyric?"
@@ -380,4 +405,12 @@ def lyric_for(item: dict) -> str:
                         return val
     except Exception:
         pass
+    return ""
+
+
+def cover_for(item: dict) -> str:
+    """搜索结果缺失封面时，从曲目详情接口补取。"""
+    if item.get("source") == "kuwo":
+        rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
+        return str(_kuwo_detail(rid).get("pic") or "")
     return ""

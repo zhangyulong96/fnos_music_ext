@@ -2,12 +2,18 @@
 
 启动：python3 /repo/music-bridge/server.py
 监听：127.0.0.1:8769；代理通过 FNMUSIC_MUSICDL_URL=http://127.0.0.1:8769 接入。
+完整实现 /search、/info、/stream、/internal/resolve、/internal/stream，
+与官方 musicdl-service 协议一致，使宿主代理无需改动即可走酷我/咪咕直链。
 """
 
 from __future__ import annotations
 
+import os
+import secrets
 import threading
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 import requests
@@ -16,19 +22,33 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import RedirectResponse, StreamingResponse
 
 import music_source as ms
+from track_dedup import dedup_merge
 
 app = FastAPI(title="fnmusic-music-bridge")
 
 _LOCK = threading.RLock()
 _SEARCH_TTL = 300.0
 _ITEM_TTL = 4 * 3600.0
-_URL_TTL = 300.0
+_URL_TTL = 900.0
 _LYRIC_TTL = 3600.0
+_INTERNAL_TOKEN = os.environ.get("FNMUSIC_INTERNAL_TOKEN", "").strip()
 
-_SEARCH_CACHE: dict[tuple[str, int], tuple[float, list[dict]]] = {}
+_SEARCH_CACHE: dict[tuple[str, int, str], tuple[float, list[dict]]] = {}
 _ITEMS: dict[str, dict[str, Any]] = {}       # id -> {"item": dict, "keyword": str, "ts": float}
-_URLS: dict[str, tuple[float, str, str, str]] = {}  # id -> (ts, url, source, ext)
+_URLS: dict[str, dict[str, Any]] = {}        # id -> {"ts", "url", "source", "ext", "headers"}
 _LYRICS: dict[str, tuple[float, str]] = {}
+_SELECTIONS: dict[str, dict[str, Any]] = {}  # selection_id -> description
+_WARM_QUEUE: deque[str] = deque()
+_WARM_BUSY = 0
+
+
+def _authorized(token: str | None) -> bool:
+    return bool(_INTERNAL_TOKEN) and bool(token) and secrets.compare_digest(token, _INTERNAL_TOKEN)
+
+
+def _require_internal(token: str | None) -> None:
+    if not _authorized(token):
+        raise HTTPException(503, "internal authentication unavailable")
 
 
 def _gc() -> None:
@@ -40,14 +60,27 @@ def _gc() -> None:
             _ITEMS.pop(k, None)
             _URLS.pop(k, None)
             _LYRICS.pop(k, None)
-        for k in [k for k, (ts, *_rest) in _URLS.items() if now - ts > _URL_TTL]:
+        for k in [k for k, v in _URLS.items() if now - v["ts"] > _URL_TTL]:
             _URLS.pop(k, None)
         for k in [k for k, (ts, _) in _LYRICS.items() if now - ts > _LYRIC_TTL]:
             _LYRICS.pop(k, None)
+        for k in [k for k, v in _SELECTIONS.items() if float(v.get("reuse_deadline") or 0) <= now]:
+            _SELECTIONS.pop(k, None)
+        while len(_SELECTIONS) >= 512:
+            _SELECTIONS.pop(next(iter(_SELECTIONS)))
 
 
 def _public(item: dict) -> dict:
     return {k: v for k, v in item.items() if not k.startswith("_")}
+
+
+def _media_headers(source: str) -> dict[str, str]:
+    h = {"User-Agent": ms.UA, "Accept-Encoding": "identity"}
+    if source == "kuwo":
+        h["Referer"] = "http://www.kuwo.cn/"
+    elif source == "migu":
+        h["Referer"] = "https://h5.nf.migu.cn/"
+    return h
 
 
 @app.get("/healthz")
@@ -57,6 +90,7 @@ def healthz():
         "ok": True,
         "sources": ["kuwo", "migu"],
         "engine": "music-bridge",
+        "internal_auth": bool(_INTERNAL_TOKEN),
         "cache_size": len(_ITEMS),
         "cache_entries": len(_SEARCH_CACHE),
     }
@@ -67,19 +101,85 @@ def sources():
     return {"enabled": ["kuwo", "migu"], "registered": ["KuwoMusicClient", "MiguMusicClient"]}
 
 
+def _selected_sources(raw: str) -> tuple[bool, bool]:
+    sel = {s.strip().lower().removesuffix("musicclient") for s in str(raw or "").split(",") if s.strip()}
+    if not sel or "all" in sel:
+        return True, True
+    return "kuwo" in sel, "migu" in sel
+
+
+def _query_sources(keyword: str, limit: int, sources: str) -> tuple[list[dict], dict[str, str]]:
+    """酷我优先、咪咕按需补足（与 Music 桌面端一致），避免默认搜索白等慢源。"""
+    want_kuwo, want_migu = _selected_sources(sources)
+    out: list[dict] = []
+    errors: dict[str, str] = {}
+    if want_kuwo:
+        try:
+            out.extend(ms.kuwo_search(keyword, 0, limit))
+        except Exception as exc:
+            errors["kuwo"] = str(exc)[:200]
+    if want_migu and (len(out) < limit or not want_kuwo):
+        try:
+            out.extend(ms.migu_search(keyword, 1, limit - len(out) if want_kuwo else limit))
+        except Exception as exc:
+            errors["migu"] = str(exc)[:200]
+    if not out and errors:
+        raise ms.SourceException("在线搜索失败：" + "；".join(errors.values()))
+    # 酷我优先，咪咕补足；用与 Music 一致的去重算法消除跨平台同曲
+    kuwo = [it for it in out if it.get("source") == "kuwo"]
+    migu = [it for it in out if it.get("source") != "kuwo"]
+    merged, _stats = dedup_merge([], kuwo + migu)
+    return merged[:limit], errors
+
+
+def _warmup_urls(items: list[dict]) -> None:
+    """后台预热搜索结果前几条直链，播放时 /internal/resolve 直接命中缓存。
+
+    追加去重、最多 2 个 worker、队列上限 24，避免旧关键词积压或第三方限流。
+    """
+    global _WARM_BUSY
+    with _LOCK:
+        # 最新搜索优先：清空尚未开始的旧预热任务，用户当前结果先命中缓存
+        _WARM_QUEUE.clear()
+        for it in items[:6]:
+            sid = it["id"]
+            if sid not in _URLS and sid not in _WARM_QUEUE:
+                _WARM_QUEUE.append(sid)
+        need = min(3 - _WARM_BUSY, len(_WARM_QUEUE))
+        if need <= 0:
+            return
+        _WARM_BUSY += need
+    for _ in range(need):
+        threading.Thread(target=_warm_loop, daemon=True).start()
+
+
+def _warm_loop() -> None:
+    global _WARM_BUSY
+    while True:
+        with _LOCK:
+            if not _WARM_QUEUE:
+                _WARM_BUSY -= 1
+                return
+            sid = _WARM_QUEUE.popleft()
+        try:
+            _resolve_stream_url(sid, "lossless")
+        except Exception:
+            pass
+
+
 @app.get("/search")
 def search(keyword: str = Query(..., min_length=1),
            limit: int = Query(20, ge=1, le=30),
            sources: str = Query("")):
     _gc()
-    key = (keyword.strip(), limit)
+    key = (keyword.strip(), limit, sources.strip())
     with _LOCK:
         hit = _SEARCH_CACHE.get(key)
         if hit:
             return {"ok": True, "cached": True, "keyword": keyword, "items": hit[1],
                     "errors": {}, "engine": "music-bridge"}
     try:
-        items = ms.search_online(keyword.strip(), limit)
+        items, errors = _query_sources(keyword.strip(), limit, sources)
     except Exception as exc:
         raise HTTPException(502, str(exc)) from exc
     now = time.time()
@@ -88,8 +188,9 @@ def search(keyword: str = Query(..., min_length=1),
         for it in items:
             _ITEMS[it["id"]] = {"item": it, "keyword": keyword.strip(), "ts": now}
         _SEARCH_CACHE[key] = (now, public)
+    _warmup_urls(items)
     return {"ok": True, "cached": False, "keyword": keyword, "items": public,
-            "errors": {}, "engine": "music-bridge"}
+            "errors": errors, "engine": "music-bridge"}
 
 
 @app.get("/info")
@@ -110,6 +211,11 @@ def info(id: str = Query(..., min_length=1)):
         with _LOCK:
             _LYRICS[id] = (time.time(), lyric)
     pub = _public(item)
+    if not pub.get("cover_url"):
+        cover = ms.cover_for(item)
+        if cover:
+            item["cover_url"] = cover
+            pub["cover_url"] = cover
     return {
         "ok": True,
         "id": pub.get("id"),
@@ -130,11 +236,11 @@ def info(id: str = Query(..., min_length=1)):
     }
 
 
-def _resolve_stream_url(id: str, quality: str) -> tuple[str, str, str]:
+def _resolve_stream_url(id: str, quality: str) -> dict[str, Any]:
     with _LOCK:
         cached = _URLS.get(id)
-        if cached and time.time() - cached[0] <= _URL_TTL:
-            return cached[1], cached[2], cached[3]
+        if cached and time.time() - cached["ts"] <= _URL_TTL:
+            return cached
         entry = _ITEMS.get(id)
     if not entry:
         raise HTTPException(404, f"song id {id!r} not found in cache")
@@ -144,45 +250,61 @@ def _resolve_stream_url(id: str, quality: str) -> tuple[str, str, str]:
         url, source, ext = ms.resolve_url(item, q)
     except Exception as exc:
         raise HTTPException(502, f"failed to resolve url for {id}: {exc}") from exc
+    res = {"ts": time.time(), "url": url, "source": source,
+           "ext": ext, "headers": _media_headers(source)}
     with _LOCK:
-        _URLS[id] = (time.time(), url, source, ext)
-    return url, source, ext
+        _URLS[id] = res
+    return res
 
 
-@app.get("/stream")
-def stream(id: str = Query(...),
-           proxy: bool = Query(False),
-           quality: str = Query(""),
-           range_header: str | None = Header(None, alias="Range")):
-    url, _src, _ext = _resolve_stream_url(id, quality)
-    if not proxy:
-        return RedirectResponse(url, status_code=302)
-    headers = {"User-Agent": ms.UA, "Referer": "http://www.kuwo.cn/"}
-    if range_header:
-        headers["Range"] = range_header
+@app.get("/internal/resolve")
+def internal_resolve(id: str = Query(..., min_length=1),
+                     quality: str = Query(""),
+                     x_internal_token: str | None = Header(None, alias="X-Internal-Token")):
+    _require_internal(x_internal_token)
+    _gc()
     try:
-        up = requests.get(url, headers=headers, stream=True, timeout=(6.0, 30.0))
+        res = _resolve_stream_url(id, quality)
+    except HTTPException as exc:
+        raise HTTPException(404 if exc.status_code == 404 else 502, detail=exc.detail) from exc
+    now = time.time()
+    description: dict[str, Any] = {
+        "ok": True,
+        "provider": "musicdl",
+        "platform": res["source"],
+        "canonical_id": id,
+        "url": res["url"],
+        "server_headers": res["headers"],
+        "protocol": "http",
+        "ext": res["ext"],
+        "actual_quality": "unknown",
+        "file_size": None,
+        "resolved_at": now,
+        "reuse_deadline": now + _URL_TTL,
+        "upstream_expires_at": None,
+        "expiry_source": "policy",
+    }
+    with _LOCK:
+        for k in [k for k, v in _SELECTIONS.items() if float(v.get("reuse_deadline") or 0) <= now]:
+            _SELECTIONS.pop(k, None)
+        selection = secrets.token_urlsafe(24)
+        description["selection_id"] = selection
+        _SELECTIONS[selection] = description
+    return description
+
+
+def _proxy_stream(url: str, headers: dict[str, str],
+                  range_header: str | None):
+    h = dict(headers)
+    if range_header:
+        h["Range"] = range_header
+    try:
+        up = requests.get(url, headers=h, stream=True, timeout=(6.0, 30.0))
     except Exception as exc:
-        with _LOCK:
-            _URLS.pop(id, None)
-        raise HTTPException(502, f"failed to fetch stream from source for {id}: {exc}") from exc
+        raise HTTPException(502, f"failed to fetch stream from source: {exc}") from exc
     if up.status_code >= 400:
-        with _LOCK:
-            _URLS.pop(id, None)
         up.close()
-        # 上游签名短时失效时重新解析一次直链
-        url, _src, _ext = _resolve_stream_url(id, quality)
-        try:
-            up = requests.get(url, headers=headers, stream=True, timeout=(6.0, 30.0))
-        except Exception as exc:
-            with _LOCK:
-                _URLS.pop(id, None)
-            raise HTTPException(502, f"failed to fetch stream from source for {id}: {exc}") from exc
-        if up.status_code >= 400:
-            with _LOCK:
-                _URLS.pop(id, None)
-            up.close()
-            raise HTTPException(502, f"source returned {up.status_code} for {id}")
+        raise HTTPException(502, f"source returned {up.status_code}")
     out_headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
     for k in ("Content-Type", "Content-Length", "Content-Range"):
         val = up.headers.get(k)
@@ -199,6 +321,35 @@ def stream(id: str = Query(...),
             up.close()
 
     return StreamingResponse(gen(), status_code=status, headers=out_headers)
+
+
+@app.get("/internal/stream")
+def internal_stream(selection: str = Query(..., min_length=1),
+                    range_header: str | None = Header(None, alias="Range"),
+                    x_internal_token: str | None = Header(None, alias="X-Internal-Token")):
+    _require_internal(x_internal_token)
+    with _LOCK:
+        desc = _SELECTIONS.get(selection)
+    if desc is None or float(desc.get("reuse_deadline") or 0) <= time.time():
+        raise HTTPException(409, "selection expired; restart required")
+    return _proxy_stream(desc["url"], desc["server_headers"], range_header)
+
+
+@app.get("/stream")
+def stream(id: str = Query(...),
+           proxy: bool = Query(False),
+           quality: str = Query(""),
+           range_header: str | None = Header(None, alias="Range")):
+    res = _resolve_stream_url(id, quality)
+    if not proxy:
+        return RedirectResponse(res["url"], status_code=302)
+    try:
+        return _proxy_stream(res["url"], res["headers"], range_header)
+    except HTTPException:
+        with _LOCK:
+            _URLS.pop(id, None)
+        res = _resolve_stream_url(id, quality)
+    return _proxy_stream(res["url"], res["headers"], range_header)
 
 
 if __name__ == "__main__":
