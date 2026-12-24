@@ -312,6 +312,10 @@ CONF = {
     # 收藏/加入歌单自动绑定本地：默认关；在线歌曲收藏后后台自动整轨下载并绑定本地文件，
     # 官方曲库收录后再把收藏/歌单写进官方（成功后删本地映射，避免双列表重复显示）
     "fav_auto_bind": os.environ.get("FNMUSIC_FAV_AUTO_BIND", "false").lower() in ("true", "1", "yes"),
+    # 单曲加入歌单自动下载：默认关；开启后仅把「一次 add-track 只含 1 首在线歌」
+    # 视为用户显式保存（issue #120：客户端自动播放列表会整批 add-track 搜索结果，
+    # 批量请求仍按 unknown 跳过，避免播放一下就把整份结果下载入库）。
+    "playlist_auto_download": os.environ.get("FNMUSIC_PLAYLIST_AUTO_DOWNLOAD", "false").lower() in ("true", "1", "yes"),
     # 官方绑定轮询窗口（秒）：下载落库后等待官方扫入库并完成官方写入的时间上限
     "official_bind_timeout_s": float(os.environ.get("FNMUSIC_OFFICIAL_BIND_TIMEOUT_S", "120")),
     # 绑定等待中发现文件已落盘却迟迟未被官方收录（issue #180）：未配置扫描路径时，
@@ -760,6 +764,7 @@ _ENV_WATCH_KEYS: dict[str, tuple[str, str]] = {
     # .ref 去重标记迁到新目录，避免换目录后同一首歌重新出网、曲库重复
     "FNMUSIC_CACHE_DIR": ("cache_dir", "cache_dir"),
     "FNMUSIC_FAV_AUTO_BIND": ("fav_auto_bind", "bool"),
+    "FNMUSIC_PLAYLIST_AUTO_DOWNLOAD": ("playlist_auto_download", "bool"),
     "FNMUSIC_OFFICIAL_BIND_TIMEOUT_S": ("official_bind_timeout_s", "bind_timeout"),
     "FNMUSIC_BIND_SCAN_FALLBACK": ("bind_scan_fallback", "bool"),
     "FNMUSIC_TEE_HANDOFF_MAX": ("tee_handoff_max", "tee_handoff_max"),
@@ -7145,6 +7150,7 @@ async def lifespan(fastapi_app: FastAPI):
     if not takeover_managed:
         listener_ready.set()
     playback_cache_task = None
+    fav_restore_task = None
     created_upstream = False
     created_musicdl = False
     created_musicbox = False
@@ -7261,6 +7267,7 @@ async def lifespan(fastapi_app: FastAPI):
             env_task = start_background(_env_watch_loop)
         liked_task = start_background(_liked_scheduler_loop, fastapi_app)
         playback_cache_task = start_background(_playback_cache_auto_loop)
+        fav_restore_task = start_background(_restore_pending_fav_downloads)
 
     # 预热 平台→激活脚本名 映射：首次搜索的标记渲染是同步读缓存，映射刷新又是
     # 搜索触发的后台任务，冷启动时来不及完成，第一屏会全部退回 [lx-平台]。
@@ -7327,6 +7334,9 @@ async def lifespan(fastapi_app: FastAPI):
         if playback_cache_task:
             playback_cache_task.cancel()
             await asyncio.gather(playback_cache_task, return_exceptions=True)
+        if fav_restore_task and not fav_restore_task.done():
+            fav_restore_task.cancel()
+            await asyncio.gather(fav_restore_task, return_exceptions=True)
         if _playback_cache_manual_task is not None and not _playback_cache_manual_task.done():
             _playback_cache_manual_task.cancel()
             await asyncio.gather(_playback_cache_manual_task, return_exceptions=True)
@@ -9932,6 +9942,86 @@ def _defer_background_fetch(request: Request, guid: str, gate_key: str) -> None:
     _fav_deferred_tasks[guid] = asyncio.create_task(_wait_and_register())
 
 
+async def _restore_pending_fav_downloads() -> None:
+    """启动后补下历史遗留的收藏/显式单曲歌单下载（只下缺文件的在线曲目）。
+
+    旧版本在播放期间收到收藏时没有等流释放再补下载，升级前留下的 pending
+    条目不会因为用户打开收藏/歌单列表就自动补齐（列表路径只恢复绑定，不补
+    下载）。这里在后台串行补一次：不注册绑定意图（启动阶段没有用户凭证头），
+    下载落盘后由用户下次打开收藏/歌单列表时的合法请求恢复官方绑定。
+    """
+    if not CONF.get("fav_auto_bind"):
+        return
+    if CONF.get("tee_save_by_user"):
+        logger.info("fav pending restore skipped: per-user storage enabled")
+        return
+    fav_root = CONF.get("fav_dir") or os.path.join(_HOME, "online_favorites")
+    try:
+        names = sorted(n for n in os.listdir(fav_root) if n.endswith(".json"))
+    except OSError:
+        names = []
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        user_guid = name[:-5]
+        try:
+            favs = load_online_favorites(user_guid)
+        except Exception:
+            favs = []
+        for it in favs:
+            if not isinstance(it, dict) or it.get("bind") != "pending":
+                continue
+            guid = str(it.get("guid") or "").strip()
+            if guid and is_online_guid(guid) and guid not in seen:
+                seen.add(guid)
+                candidates.append(guid)
+        try:
+            plt = load_playlist_tracks(user_guid)
+        except Exception:
+            plt = {}
+        for bucket in plt.values():
+            for it in bucket or []:
+                if not isinstance(it, dict) or it.get("bind") != "pending" or not it.get("autodl_explicit"):
+                    continue
+                guid = str(it.get("guid") or "").strip()
+                if guid and is_online_guid(guid) and guid not in seen:
+                    seen.add(guid)
+                    candidates.append(guid)
+    if not candidates:
+        return
+    scheduled = 0
+    skipped = 0
+    for guid in candidates:
+        cached = find_cache_file(guid)
+        if cached:
+            if _is_rolling_cache_stem(cached, guid):
+                _schedule_rolling_promote(guid, {}, cached)
+                scheduled += 1
+            else:
+                skipped += 1
+            continue
+        if guid in _tee_active:
+            _defer_background_fetch(_synth_request({}), guid, "fav_auto_bind")
+            scheduled += 1
+            continue
+        if not _register_background_fetch(_synth_request({}), guid, "fav_auto_bind"):
+            skipped += 1
+            continue
+        scheduled += 1
+        task = _full_fetch_tasks.get(guid)
+        if task is not None:
+            try:
+                await task
+            except asyncio.CancelledError:
+                if not task.done():
+                    task.cancel()
+                raise
+            except Exception:
+                pass
+    fn_diag(logger, "fav_pending_restore", users=len(names), candidates=len(candidates),
+            scheduled=scheduled, skipped=skipped)
+
+
 def _register_full_fetch(request: Request, guid: str) -> None:
     """定长窗口拉流客户端的边听边存兜底：注册后台整轨下载，客户端请求照常服务。
 
@@ -11617,10 +11707,10 @@ async def _maybe_retry_official_binds(request: Request, user_guid: str,
         str(it.get("guid") or "") for it in (fav_items or [])
         if it.get("bind") == "pending" and it.get("guid")
     ]
-    plt_guids: "dict[str, list[str]]" = {}
+    plt_guids: "dict[str, list[tuple[str, bool]]]" = {}
     for playlist_guid, bucket in (plt_map or {}).items():
         pending = [
-            str(it.get("guid") or "") for it in (bucket or [])
+            (str(it.get("guid") or ""), bool(it.get("autodl_explicit"))) for it in (bucket or [])
             if it.get("bind") == "pending" and it.get("guid")
         ]
         if pending:
@@ -11651,12 +11741,17 @@ async def _maybe_retry_official_binds(request: Request, user_guid: str,
             ready.append((guid, cached))
 
     skipped_playlists = 0
-    for playlist_guid, guids in plt_guids.items():
-        if (await _playlist_download_intent(request, user_guid, playlist_guid)
-                != PLAYLIST_INTENT_EXPLICIT_SAVE):
-            skipped_playlists += 1
-            continue
-        for guid in guids[:_BIND_RETRY_BATCH]:
+    for playlist_guid, entries in plt_guids.items():
+        playlist_intent: "bool | None" = None
+        skipped_here = False
+        for guid, explicit in entries[:_BIND_RETRY_BATCH]:
+            if not explicit:
+                if playlist_intent is None:
+                    playlist_intent = (await _playlist_download_intent(request, user_guid, playlist_guid)
+                                       == PLAYLIST_INTENT_EXPLICIT_SAVE)
+                if not playlist_intent:
+                    skipped_here = True
+                    continue
             _register_bind_intent(guid, user_guid, headers, playlist_guid)
             if len(ready) >= _BIND_RETRY_BATCH or guid in seen:
                 continue
@@ -11664,6 +11759,8 @@ async def _maybe_retry_official_binds(request: Request, user_guid: str,
             if by_user or cached:
                 seen.add(guid)
                 ready.append((guid, cached))
+        if skipped_here:
+            skipped_playlists += 1
     if skipped_playlists:
         fn_diag(logger, "playlist_bind_retry_skipped", user=str(user_guid)[:40],
                 playlists=skipped_playlists, reason=PLAYLIST_INTENT_UNKNOWN)
@@ -15204,9 +15301,17 @@ async def playlist_add_track(request: Request):
     # issue #120：加入歌单只有被证实为用户显式保存才允许自动下载/绑定；
     # 判定不可靠（unknown）时只保存歌单内容，绝不批量下载整份列表。
     autobind_intent = False
+    # 用户显式要求的「单曲加入歌单自动下载」：仅一次请求只有 1 首在线歌时
+    # 视为显式保存（需显式开启 FNMUSIC_PLAYLIST_AUTO_DOWNLOAD），批量 add-track
+    # 仍保持 unknown 跳过，避免播放触发自动播放列表时整份结果批量入库。
+    auto_download_single = False
     if autobind:
-        autobind_intent = (await _playlist_download_intent(request, user_guid, playlist_guid)
-                           == PLAYLIST_INTENT_EXPLICIT_SAVE)
+        auto_download_single = bool(CONF.get("playlist_auto_download")) and len(online) == 1
+        if auto_download_single:
+            autobind_intent = True
+        else:
+            autobind_intent = (await _playlist_download_intent(request, user_guid, playlist_guid)
+                               == PLAYLIST_INTENT_EXPLICIT_SAVE)
         if not autobind_intent:
             fn_diag(logger, "playlist_autodl_skipped", playlist=str(playlist_guid)[:40],
                     tracks=len(online), reason=PLAYLIST_INTENT_UNKNOWN)
@@ -15223,10 +15328,14 @@ async def playlist_add_track(request: Request):
                     # 同样受显式保存意图门控（issue #120）
                     if autobind_intent:
                         bucket[idx]["bind"] = "pending"
+                        if auto_download_single:
+                            bucket[idx]["autodl_explicit"] = True
                 else:
                     entry = {"guid": g, "addedAt": now, "track": snapshots[g]}
                     if autobind_intent:
                         entry["bind"] = "pending"
+                        if auto_download_single:
+                            entry["autodl_explicit"] = True
                     bucket.append(entry)
             save_playlist_tracks(user_guid, items)
             saved = True
