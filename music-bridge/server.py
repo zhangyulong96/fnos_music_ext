@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import os
+import glob
+import json
 import secrets
 import threading
 import time
@@ -31,6 +33,12 @@ _SEARCH_TTL = 300.0
 _ITEM_TTL = 4 * 3600.0
 _URL_TTL = 900.0
 _LYRIC_TTL = 3600.0
+_LYRIC_EMPTY_TTL = 60.0
+_CACHE_FILE = "/data/bridge_cache.json"
+_REPO_DIR = "/repo"
+_WARM_INTERVAL = 600.0
+_WARM_WORKERS = 2
+_WARM_MAX = 60
 _INTERNAL_TOKEN = os.environ.get("FNMUSIC_INTERNAL_TOKEN", "").strip()
 
 _SEARCH_CACHE: dict[tuple[str, int, str], tuple[float, list[dict]]] = {}
@@ -40,6 +48,7 @@ _LYRICS: dict[str, tuple[float, str]] = {}
 _SELECTIONS: dict[str, dict[str, Any]] = {}  # selection_id -> description
 _WARM_QUEUE: deque[str] = deque()
 _WARM_BUSY = 0
+_WARM_STATE = {"running": False, "last": 0.0, "count": 0}
 
 
 def _authorized(token: str | None) -> bool:
@@ -62,8 +71,9 @@ def _gc() -> None:
             _LYRICS.pop(k, None)
         for k in [k for k, v in _URLS.items() if now - v["ts"] > _URL_TTL]:
             _URLS.pop(k, None)
-        for k in [k for k, (ts, _) in _LYRICS.items() if now - ts > _LYRIC_TTL]:
-            _LYRICS.pop(k, None)
+        for k, (ts, lyric) in list(_LYRICS.items()):
+            if now - ts > (_LYRIC_EMPTY_TTL if not lyric else _LYRIC_TTL):
+                _LYRICS.pop(k, None)
         for k in [k for k, v in _SELECTIONS.items() if float(v.get("reuse_deadline") or 0) <= now]:
             _SELECTIONS.pop(k, None)
         while len(_SELECTIONS) >= 512:
@@ -72,6 +82,169 @@ def _gc() -> None:
 
 def _public(item: dict) -> dict:
     return {k: v for k, v in item.items() if not k.startswith("_")}
+
+
+def _ensure_item(song_id: str) -> dict | None:
+    """搜索缓存缺失时按 kuwo:<rid> / migu:<id> 构造最小曲目，支持榜单/收藏直接点播。"""
+    if not song_id or ":" not in song_id:
+        return None
+    source, rid = song_id.split(":", 1)
+    if source not in ("kuwo", "migu") or not rid:
+        return None
+    item = {"id": song_id, "source": source, "_rid": rid,
+            "title": "", "artist": "", "album": ""}
+    if source == "migu" and ":" in rid:
+        rid, copyright_id = rid.split(":", 1)
+        item["_rid"] = rid
+        item["_copyright_id"] = copyright_id
+    with _LOCK:
+        entry = _ITEMS.get(song_id)
+        if entry:
+            return entry["item"]
+        _ITEMS[song_id] = {"item": item, "keyword": "", "ts": time.time()}
+    return item
+
+
+def _load_cache() -> None:
+    if not os.path.isfile(_CACHE_FILE):
+        return
+    try:
+        with open(_CACHE_FILE, encoding="utf-8") as fp:
+            data = json.load(fp)
+        now = time.time()
+        with _LOCK:
+            for sid, entry in (data.get("items") or {}).items():
+                if isinstance(entry, dict) and isinstance(entry.get("item"), dict):
+                    _ITEMS[sid] = {"item": entry["item"], "keyword": entry.get("keyword", ""),
+                                   "ts": float(entry.get("ts") or now)}
+            for sid, res in (data.get("urls") or {}).items():
+                if isinstance(res, dict) and res.get("url") and now - float(res.get("ts") or 0) <= _URL_TTL:
+                    _URLS[sid] = res
+            for sid, pair in (data.get("lyrics") or {}).items():
+                if isinstance(pair, list) and len(pair) == 2 and pair[1]:
+                    ts = float(pair[0] or 0)
+                    if now - ts <= _LYRIC_TTL:
+                        _LYRICS[sid] = (ts, pair[1])
+    except Exception:
+        pass
+
+
+def _save_cache() -> None:
+    if not os.path.isdir(os.path.dirname(_CACHE_FILE) or ""):
+        return
+    with _LOCK:
+        payload = {
+            "items": dict(_ITEMS),
+            "urls": {k: v for k, v in _URLS.items() if time.time() - v["ts"] <= _URL_TTL},
+            "lyrics": {k: list(v) for k, v in _LYRICS.items() if v[1]},
+        }
+    tmp = _CACHE_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fp:
+            json.dump(payload, fp, ensure_ascii=False)
+        os.replace(tmp, _CACHE_FILE)
+    except Exception:
+        pass
+
+
+def _extract_repo_ids() -> list[tuple[str, dict]]:
+    """从收藏、播放历史、QQ 歌单缓存提取在线曲目，常驻预热直接按 rid 命中。"""
+    found: dict[str, dict] = {}
+    patterns = (
+        os.path.join(_REPO_DIR, "online_favorites", "*.json"),
+        os.path.join(_REPO_DIR, "play_history", "*.json"),
+        os.path.join(_REPO_DIR, "cache", "qq_playlists", "*.json"),
+    )
+    for path in [p for pat in patterns for p in glob.glob(pat)]:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fp:
+                data = json.load(fp)
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            rows = data.get("items") or data.get("tracks") or []
+        elif isinstance(data, list):
+            rows = data
+        else:
+            continue
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            track = row.get("track") if isinstance(row.get("track"), dict) else row
+            guid = str(row.get("guid") or track.get("guid") or "")
+            if not guid.startswith("online:"):
+                continue
+            sid = guid.split(":", 1)[1]
+            if sid.startswith(("kuwo:", "migu:")) and sid not in found:
+                found[sid] = {
+                    "title": str(track.get("title") or ""),
+                    "artist": str(track.get("artist") or ""),
+                    "source": str(track.get("source") or sid.split(":", 1)[0]),
+                }
+    return list(found.items())
+
+
+def _warm_one(sid: str) -> None:
+    try:
+        res = _resolve_stream_url(sid, "lossless")
+    except Exception:
+        res = None
+    try:
+        with _LOCK:
+            cached = _LYRICS.get(sid)
+        if not cached or not cached[1]:
+            item = (_ITEMS.get(sid) or {}).get("item") or _ensure_item(sid)
+            if item:
+                lyric = ms.lyric_for(item)
+                if lyric:
+                    with _LOCK:
+                        _LYRICS[sid] = (time.time(), lyric)
+    except Exception:
+        pass
+    if res is None:
+        with _LOCK:
+            _URLS.pop(sid, None)
+
+
+def _warmup_all() -> None:
+    global _WARM_STATE
+    if _WARM_STATE["running"]:
+        return
+    _WARM_STATE["running"] = True
+    try:
+        rows = _extract_repo_ids()
+        now = time.time()
+        with _LOCK:
+            for sid, meta in rows:
+                entry = _ITEMS.get(sid)
+                if entry:
+                    for k, v in meta.items():
+                        if v and not entry["item"].get(k):
+                            entry["item"][k] = v
+                else:
+                    item = {"id": sid, "source": sid.split(":", 1)[0],
+                            "_rid": sid.split(":", 1)[1], **meta}
+                    _ITEMS[sid] = {"item": item, "keyword": "", "ts": now}
+        todo = [sid for sid, _ in rows
+                if sid not in _URLS or not (_LYRICS.get(sid) or ("", ""))[1]][:_WARM_MAX]
+        if todo:
+            with ThreadPoolExecutor(max_workers=_WARM_WORKERS) as pool:
+                list(pool.map(_warm_one, todo))
+        _save_cache()
+        _WARM_STATE.update(last=time.time(), count=len(todo))
+    except Exception:
+        pass
+    finally:
+        _WARM_STATE["running"] = False
+
+
+def _maintenance_loop() -> None:
+    while True:
+        time.sleep(_WARM_INTERVAL)
+        _warmup_all()
+        _save_cache()
 
 
 def _media_headers(source: str) -> dict[str, str]:
@@ -93,6 +266,7 @@ def healthz():
         "internal_auth": bool(_INTERNAL_TOKEN),
         "cache_size": len(_ITEMS),
         "cache_entries": len(_SEARCH_CACHE),
+        "warmup": dict(_WARM_STATE),
     }
 
 
@@ -198,7 +372,9 @@ def info(id: str = Query(..., min_length=1)):
     _gc()
     with _LOCK:
         entry = _ITEMS.get(id)
-    if not entry:
+        if not entry:
+            entry = {"item": _ensure_item(id)} if _ensure_item(id) else None
+    if not entry or not entry.get("item"):
         raise HTTPException(404, f"song id {id!r} not found in cache: re-search keyword and source once, then retry")
     item = entry["item"]
     lyric = ""
@@ -236,18 +412,21 @@ def info(id: str = Query(..., min_length=1)):
     }
 
 
-def _resolve_stream_url(id: str, quality: str) -> dict[str, Any]:
+def _resolve_stream_url(id: str, quality: str,
+                        exclude: set[str] | list[str] | None = None) -> dict[str, Any]:
     with _LOCK:
         cached = _URLS.get(id)
         if cached and time.time() - cached["ts"] <= _URL_TTL:
             return cached
         entry = _ITEMS.get(id)
-    if not entry:
+        if not entry:
+            entry = {"item": _ensure_item(id)} if _ensure_item(id) else None
+    if not entry or not entry.get("item"):
         raise HTTPException(404, f"song id {id!r} not found in cache")
     item = entry["item"]
     q = "128" if quality == "mp3" else "lossless"
     try:
-        url, source, ext = ms.resolve_url(item, q)
+        url, source, ext = ms.resolve_url(item, q, exclude=exclude)
     except Exception as exc:
         raise HTTPException(502, f"failed to resolve url for {id}: {exc}") from exc
     res = {"ts": time.time(), "url": url, "source": source,
@@ -348,9 +527,16 @@ def stream(id: str = Query(...),
     except HTTPException:
         with _LOCK:
             _URLS.pop(id, None)
-        res = _resolve_stream_url(id, quality)
+        try:
+            res = _resolve_stream_url(id, quality, exclude=[res.get("source")])
+        except HTTPException:
+            with _LOCK:
+                _URLS.pop(id, None)
+            raise
     return _proxy_stream(res["url"], res["headers"], range_header)
 
 
 if __name__ == "__main__":
+    _load_cache()
+    threading.Thread(target=lambda: (time.sleep(3), _warmup_all(), _maintenance_loop()), daemon=True).start()
     uvicorn.run(app, host="0.0.0.0", port=8769, log_level="info")

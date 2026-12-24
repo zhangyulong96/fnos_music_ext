@@ -262,7 +262,8 @@ def search_online(keyword: str, limit: int = 20) -> list[dict]:
 # 直链解析（对应 kuwoResolveUrl / miguResolveUrl / resolveUrl）
 # ---------------------------------------------------------------------------
 
-def kuwo_resolve_url(rid: str, quality: str = "lossless") -> tuple[str, str, str]:
+def kuwo_resolve_url(rid: str, quality: str = "lossless",
+                     exclude: set[str] | list[str] | None = None) -> tuple[str, str, str]:
     """三源并发探测，先到且非试听片段的直链胜出（与 Music 的三源兜底链一致）。"""
     errors: list[str] = []
 
@@ -310,11 +311,14 @@ def kuwo_resolve_url(rid: str, quality: str = "lossless") -> tuple[str, str, str
                 last_err = str(exc)
         raise SourceException(last_err)
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    skip = set(exclude or ())
+    tasks = {name: fn for name, fn in (("haitangw", haitangw), ("lxmusic", lxmusic), ("nxinxz", nxinxz))
+             if name not in skip}
+    if not tasks:
+        tasks = {"haitangw": haitangw, "lxmusic": lxmusic, "nxinxz": nxinxz}
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
         futures = {
-            pool.submit(haitangw): "haitangw",
-            pool.submit(lxmusic): "lxmusic",
-            pool.submit(nxinxz): "nxinxz",
+            pool.submit(fn): name for name, fn in tasks.items()
         }
         for fut in as_completed(futures):
             name = futures[fut]
@@ -353,11 +357,12 @@ def migu_resolve_url(content_id: str, copyright_id: str = "", tone_flag: str = "
     return fallback, "migu-fallback", _ext_of(fallback, "mp3")
 
 
-def resolve_url(item: dict, quality: str = "lossless") -> tuple[str, str, str]:
+def resolve_url(item: dict, quality: str = "lossless",
+                exclude: set[str] | list[str] | None = None) -> tuple[str, str, str]:
     src = item.get("source")
     rid = item.get("_rid") or str(item.get("id") or "").split(":", 1)[-1]
     if src == "kuwo":
-        return kuwo_resolve_url(rid, quality)
+        return kuwo_resolve_url(rid, quality, exclude=exclude)
     if src == "migu":
         return migu_resolve_url(rid, item.get("_copyright_id", ""), "SQ")
     raise SourceException(f"未知音源「{src}」")

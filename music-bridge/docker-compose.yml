@@ -3,6 +3,11 @@ services:
     build: .
     container_name: fnmusic-music-bridge
     restart: unless-stopped
+    env_file:
+      - /vol1/@appcenter/fnmusic-ext/repo/.env
+    volumes:
+      - /vol1/@appcenter/fnmusic-ext/repo:/repo:ro
+      - ./cache:/data
     networks:
       - repo_default
     ports:
