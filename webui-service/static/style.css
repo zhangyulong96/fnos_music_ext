@@ -389,6 +389,8 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
   transition: border-color .15s ease, background .15s ease, transform .15s ease;
 }
 .provider-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.provider-card.disabled { opacity: .55; cursor: not-allowed; }
+.provider-card.disabled:hover { border-color: var(--line); transform: none; }
 .provider-card input { position: absolute; opacity: 0; pointer-events: none; }
 .provider-card.selected { border-color: var(--accent); background: var(--accent-soft); }
 .provider-head { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }

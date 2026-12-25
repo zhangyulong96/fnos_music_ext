@@ -19,8 +19,8 @@ const APP_BASE = "/app/fnmusic-ext";
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-const PROVIDER_LABEL = { musicdl: "musicdl 聚合音源", netease: "网易云音乐", musicbox: "网易云音乐", lxmusic: "洛雪自定义源", none: "未配置" };
-const PROC_LABEL = { musicdl: "musicdl", netease: "netease", musicbox: "musicbox", lxserver: "lxserver", lxmusic: "lxmusic", webui: "WebUI" };
+const PROVIDER_LABEL = { musicdl: "musicdl 聚合音源", netease: "网易云音乐", musicbox: "网易云音乐", lxmusic: "洛雪自定义源", music_bridge: "Music 音源", none: "未配置" };
+const PROC_LABEL = { musicdl: "musicdl", netease: "netease", musicbox: "musicbox", lxserver: "lxserver", lxmusic: "lxmusic", music_bridge: "Music 音源", webui: "WebUI" };
 
 let configValues = {};   // GET /api/config 的 values
 let configPresence = {}; // .env 显式存在的键（区分默认空与管理员清空）
@@ -838,10 +838,18 @@ async function loadConfig(timeoutMs = 0) {
 
 function applyConfigToForm() {
   const v = configValues;
-  const provider = v.FNMUSIC_NETEASE_ENABLED === "true" ? "musicbox"
+  const bridge = ["true", "1", "yes", "on"].includes(String(v.FNMUSIC_MUSICDL_EXTERNAL || "").trim().toLowerCase());
+  const provider = bridge ? "music_bridge"
+    : v.FNMUSIC_NETEASE_ENABLED === "true" ? "musicbox"
     : v.FNMUSIC_MUSICDL_ENABLED === "true" ? "musicdl"
     : v.FNMUSIC_LX_ENABLED === "true" ? "lxmusic" : "";
-  $$("input[name=provider]").forEach((el) => { el.checked = el.value === provider; });
+  $$(".provider-card[data-provider]").forEach((el) =>
+    el.classList.toggle("disabled", bridge && el.dataset.provider !== "music_bridge"));
+  $$("input[name=provider]").forEach((el) => {
+    el.checked = el.value === provider;
+    el.disabled = bridge && el.value !== "music_bridge";
+  });
+  $("#provider-bridge-note").hidden = !bridge;
   syncProviderPanels(provider);
   if (provider === "musicbox") syncNeteaseAccount();
   const hasAutoSwitch = Boolean(configSchema.FNMUSIC_LX_AUTO_SWITCH);
@@ -1025,7 +1033,7 @@ function applyConfigToForm() {
 function collectConfig() {
   const provider = ($$("input[name=provider]").find((el) => el.checked) || {}).value || "";
   const values = {
-    FNMUSIC_MUSICDL_ENABLED: provider === "musicdl",
+    FNMUSIC_MUSICDL_ENABLED: provider === "musicdl" || provider === "music_bridge",
     FNMUSIC_NETEASE_ENABLED: provider === "musicbox",
     FNMUSIC_LX_ENABLED: provider === "lxmusic",
     ...(configSchema.FNMUSIC_NETEASE_DIRECT_PLAY ? { FNMUSIC_NETEASE_DIRECT_PLAY: $("#direct-netease").checked } : {}),
@@ -1341,7 +1349,9 @@ $("#save-btn").addEventListener("click", saveConfig);
 /* -------------------------------------------------------------- 音源选择 */
 function savedProvider() {
   const v = configValues;
-  return v.FNMUSIC_NETEASE_ENABLED === "true" ? "musicbox"
+  return ["true", "1", "yes", "on"].includes(String(v.FNMUSIC_MUSICDL_EXTERNAL || "").trim().toLowerCase())
+    ? "music_bridge"
+    : v.FNMUSIC_NETEASE_ENABLED === "true" ? "musicbox"
     : v.FNMUSIC_MUSICDL_ENABLED === "true" ? "musicdl"
     : v.FNMUSIC_LX_ENABLED === "true" ? "lxmusic" : "";
 }
@@ -1364,6 +1374,7 @@ async function startPreview(provider) {
     }
     return true;
   } catch (exc) {
+    if (exc.body?.category === "bridge_locked") return false;
     toast(`临时启动 ${PROVIDER_LABEL[provider]} 失败：${exc.message}`, "fail");
     return false;
   }

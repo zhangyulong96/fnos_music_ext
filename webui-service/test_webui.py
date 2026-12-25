@@ -1148,6 +1148,36 @@ def test_music_bridge_save_skips_legacy_process_and_locks_provider(env_file, svc
         assert not any(call[0] == "start" and call[1] in ("musicdl", "netease") for call in svctl.calls)
 
 
+def test_music_bridge_status_shows_only_bridge_running(env_file, svctl):
+    """桥接模式下概览显示第四种音源已启动，官方三音源一律未启动且无报错。"""
+    env_file.write_text(
+        BASE_ENV.replace("FNMUSIC_NETEASE_ENABLED='true'", "FNMUSIC_NETEASE_ENABLED='false'")
+        .replace("FNMUSIC_MUSICDL_ENABLED='false'", "FNMUSIC_MUSICDL_ENABLED='true'")
+        + "FNMUSIC_MUSICDL_URL='http://127.0.0.1:8769'\n"
+        + "FNMUSIC_MUSICDL_EXTERNAL='true'\n",
+        encoding="utf-8",
+    )
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"ok": True, "sources": ["kuwo", "migu"], "engine": "music-bridge"})
+
+    webui.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with authed_client() as client:
+        body = client.get("/api/status").json()
+    assert body["current_provider"] == "music_bridge"
+    assert body["processes"]["music_bridge"]["state"] == "RUNNING"
+    assert all(body["processes"][p]["state"] == "STOPPED"
+               for p in ("musicdl", "musicbox", "lxserver", "lxmusic"))
+    assert body["services"]["music_bridge"]["reachable"] is True
+    assert all(not body["services"][p]["reachable"] and body["services"][p]["note"]
+               for p in ("musicdl", "musicbox", "lxmusic"))
+    assert body["health"]["process"]["ok"] and body["health"]["http"]["ok"]
+    assert seen and "fnmusic-music-bridge:8769/healthz" in seen[0]
+    assert not svctl.calls
+
+
 # ------------------------------------------------------------------ lx 换源回路 ---
 
 def test_lx_url_change_confirms_initialization_and_derives_sources(env_file, svctl, monkeypatch):
