@@ -1166,6 +1166,7 @@ def test_music_bridge_status_shows_only_bridge_running(env_file, svctl):
     webui.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     with authed_client() as client:
         body = client.get("/api/status").json()
+        assert client.get("/api/config").json()["music_bridge_mode"] is True
     assert body["current_provider"] == "music_bridge"
     assert body["processes"]["music_bridge"]["state"] == "RUNNING"
     assert all(body["processes"][p]["state"] == "STOPPED"

@@ -25,6 +25,7 @@ const PROC_LABEL = { musicdl: "musicdl", netease: "netease", musicbox: "musicbox
 let configValues = {};   // GET /api/config 的 values
 let configPresence = {}; // .env 显式存在的键（区分默认空与管理员清空）
 let configSchema = {};   // 旧后端缺新键时禁用对应控件且不提交未知键
+let bridgeMode = false;  // 外部 Music 桥接模式：官方三音源停用
 let currentConfigRevision = "";
 let lxAutoDisableGuard = "";
 let userStorageStatus = null;
@@ -818,6 +819,7 @@ async function loadConfig(timeoutMs = 0) {
   const cfg = await api("/api/config", undefined, timeoutMs);
   configValues = cfg.values;
   configPresence = cfg.presence || {};
+  bridgeMode = Boolean(cfg.music_bridge_mode);
   currentConfigRevision = cfg.revision || "";
   lxAutoDisableGuard = cfg.lx_auto_disable_guard || "";
   configSchema = cfg.schema || {};
@@ -838,7 +840,7 @@ async function loadConfig(timeoutMs = 0) {
 
 function applyConfigToForm() {
   const v = configValues;
-  const bridge = ["true", "1", "yes", "on"].includes(String(v.FNMUSIC_MUSICDL_EXTERNAL || "").trim().toLowerCase());
+  const bridge = bridgeMode;
   const provider = bridge ? "music_bridge"
     : v.FNMUSIC_NETEASE_ENABLED === "true" ? "musicbox"
     : v.FNMUSIC_MUSICDL_ENABLED === "true" ? "musicdl"
@@ -1349,7 +1351,7 @@ $("#save-btn").addEventListener("click", saveConfig);
 /* -------------------------------------------------------------- 音源选择 */
 function savedProvider() {
   const v = configValues;
-  return ["true", "1", "yes", "on"].includes(String(v.FNMUSIC_MUSICDL_EXTERNAL || "").trim().toLowerCase())
+  return bridgeMode
     ? "music_bridge"
     : v.FNMUSIC_NETEASE_ENABLED === "true" ? "musicbox"
     : v.FNMUSIC_MUSICDL_ENABLED === "true" ? "musicdl"

@@ -1946,6 +1946,7 @@ async def api_config():
         "values": config_values,
         "presence": dict.fromkeys(values.keys(), True),
         "schema": SCHEMA,
+        "music_bridge_mode": music_bridge_mode(values),
         "webui_build": STATIC_BUILD_ID,
         "env_path": str(ENV_PATH),
         "revision": compute_config_revision(values),
