@@ -818,13 +818,34 @@ def handle_self_update(client: socket.socket, head_raw: bytes, method: str, targ
 
 
 def _normalize_desktop_prefix(head_raw: bytes) -> bytes:
-    """独立版桌面网关前缀 /app/fnmusic-ext-fork 归一化为 WebUI 认的 /app/fnmusic-ext。"""
-    request_line, sep, rest = head_raw.partition(b"\r\n")
+    """独立版桌面网关前缀 /app/fnmusic-ext-fork 归一化为 WebUI 认的 /app/fnmusic-ext。
+
+    网关只改写连接上的第一个请求头，后续 keep-alive 请求由 _relay 原样转发；
+    因此归一化命中时必须强制 Connection: close，让桌面网关为每个请求新建连接，
+    否则同一 keep-alive 连接上的 /api/config 与静态资源会带着 fork 前缀 404。
+    """
+    head, hdr_sep, body = head_raw.partition(b"\r\n\r\n")
+    request_line, sep, rest = head.partition(b"\r\n")
     parts = request_line.split(b" ")
-    if len(parts) >= 2 and parts[1].startswith(b"/app/fnmusic-ext-fork"):
-        parts[1] = b"/app/fnmusic-ext" + parts[1][len(b"/app/fnmusic-ext-fork"):]
-        return b" ".join(parts) + sep + rest
-    return head_raw
+    if len(parts) < 2 or not parts[1].startswith(b"/app/fnmusic-ext-fork"):
+        return head_raw
+    parts[1] = b"/app/fnmusic-ext" + parts[1][len(b"/app/fnmusic-ext-fork"):]
+    lines = rest.split(b"\r\n") if rest else []
+    out: list[bytes] = []
+    has_connection = False
+    for line in lines:
+        lower = line.lower()
+        if lower.startswith(b"connection:"):
+            if not has_connection:
+                out.append(b"Connection: close")
+                has_connection = True
+            continue
+        if lower.startswith(b"keep-alive:"):
+            continue
+        out.append(line)
+    if not has_connection:
+        out.append(b"Connection: close")
+    return b" ".join(parts) + sep + b"\r\n".join(out) + hdr_sep + body
 
 
 def _handle(client: socket.socket, upstream: tuple[str, int]) -> None:

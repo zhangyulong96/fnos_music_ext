@@ -31,9 +31,55 @@ _normalize_desktop_prefix = _MOD._normalize_desktop_prefix
 def test_normalize_desktop_prefix_fork():
     head = b"GET /app/fnmusic-ext-fork/static/app.js?build=1 HTTP/2.0\r\nhost: 192.168.18.58\r\n\r\n"
     assert _normalize_desktop_prefix(head) == (
-        b"GET /app/fnmusic-ext/static/app.js?build=1 HTTP/2.0\r\nhost: 192.168.18.58\r\n\r\n")
+        b"GET /app/fnmusic-ext/static/app.js?build=1 HTTP/2.0\r\n"
+        b"host: 192.168.18.58\r\nConnection: close\r\n\r\n")
+    keep_alive = (
+        b"GET /app/fnmusic-ext-fork/api/config HTTP/1.1\r\n"
+        b"host: 192.168.18.58\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n")
+    assert _normalize_desktop_prefix(keep_alive) == (
+        b"GET /app/fnmusic-ext/api/config HTTP/1.1\r\n"
+        b"host: 192.168.18.58\r\nConnection: close\r\n\r\n")
     plain = b"GET /api/status HTTP/1.1\r\nhost: localhost\r\n\r\n"
     assert _normalize_desktop_prefix(plain) == plain
+
+
+def test_fork_keep_alive_forces_close_and_next_connection_normalizes(tmp_path: Path):
+    """桌面网关在同一 keep-alive 连接上复用请求，只改写首请求会导致后续 fork 前缀 404。"""
+    class _ConnHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        seen: list[tuple[str, str]] = []
+
+        def do_GET(self):  # noqa: N802
+            conn = self.headers.get("Connection", "")
+            type(self).seen.append((self.path, conn))
+            body = (self.path + "|" + conn).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", conn if conn != "close" else "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ConnHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        sock_path = _start_gateway(tmp_path, server.server_port)
+        for path in ("/app/fnmusic-ext-fork/api/config", "/app/fnmusic-ext-fork/api/status"):
+            raw = (
+                f"GET {path} HTTP/1.1\r\nHost: localhost\r\n"
+                "Connection: keep-alive\r\n\r\n").encode()
+            data = _request(sock_path, raw)
+            expected = path.replace("/app/fnmusic-ext-fork", "/app/fnmusic-ext")
+            assert data.endswith((expected + "|close").encode())
+        assert _ConnHandler.seen == [
+            ("/app/fnmusic-ext/api/config", "close"),
+            ("/app/fnmusic-ext/api/status", "close"),
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 class _TestHTTPServer(ThreadingHTTPServer):
