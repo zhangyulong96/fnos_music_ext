@@ -1841,11 +1841,9 @@ _SOURCE_TAG_LX_FALLBACK = "[lx] "
 # issue #57：无 VIP 权益账号的网易 VIP 曲目展示标记（点播只有试听，给用户预期）。
 # 独立于来源标记：所有出口的 VO 都可携带；入库/收藏命名前经 strip_source_tag 剥离。
 _SOURCE_TAG_VIP = "[VIP] "
-# 本地已有标记：在线曲目在官方曲库中存在可播同名同歌手文件时下发，
-# 与 VIP/来源标记一样由 strip_source_tag 在入库/命名/本地匹配前剥净。
+# 历史本地已有标记（[本地已有] / [flac 986kbps]）：仅用于剥离旧缓存标题，
+# 当前本地命中不再改歌名，改为下发 audioSpec.bitrate 供曲目信息弹窗展示码率。
 _SOURCE_TAG_LOCAL = "[本地已有] "
-# 本地命中展示标签改为「格式 + 平均码率」：[flac 986kbps] ，在线曲目没有码率，
-# 因此有码率数字即代表本地可播；老标签保留兼容剥离。
 _LOCAL_HINT_TAG_RE = re.compile(r"^\[([a-z0-9]+) (\d+)kbps\] ")
 
 # lx 搜索固定走平台官方接口（lxserver 内置 musicSdk），自定义源脚本仅参与播放链接解析，
@@ -2048,21 +2046,19 @@ def strip_source_tag(title: str) -> str:
     return t
 
 
-def local_hint_tag(match: dict, bitrate_bps: int | None = None) -> str:
-    """按本地文件生成「[格式 码率kbps] 」展示标签；码率优先取实测音频流值。"""
-    fmt = re.sub(r"[^a-z0-9]", "", str(match.get("ext") or "mp3").lower()) or "mp3"
-    kbps = 0
-    if bitrate_bps and bitrate_bps > 0:
-        kbps = int(round(float(bitrate_bps) / 1000.0))
-    else:
-        size = int(match.get("size") or 0)
-        try:
-            duration = float(match.get("duration_s") or 0)
-        except (TypeError, ValueError):
-            duration = 0.0
-        if size > 0 and duration > 0:
-            kbps = int(round(size * 8 / duration / 1000.0))
-    return f"[{fmt} {kbps}kbps] " if kbps > 0 else f"[{fmt}] "
+def local_hint_bitrate_bps(match: dict) -> int:
+    """本地文件平均码率（bits/s）：优先实测音频流值，否则按文件大小/时长估算。"""
+    bitrate_bps = (match.get("audio_spec") or {}).get("bitrate") if isinstance(match.get("audio_spec"), dict) else None
+    if bitrate_bps and int(bitrate_bps) > 0:
+        return int(bitrate_bps)
+    size = int(match.get("size") or 0)
+    try:
+        duration = float(match.get("duration_s") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    if size > 0 and duration > 0:
+        return int(round(size * 8 / duration))
+    return 0
 
 
 def _strip_local_hint_prefix(title: str) -> str:
@@ -12110,12 +12106,12 @@ def _local_hint_needle(obj: dict) -> tuple[str, str, str]:
 
 
 async def mark_local_hint_on_tracks(objs: list) -> int:
-    """按与本地优先播放完全一致的匹配规则标注本地「格式 + 码率」，返回命中数。
+    """按与本地优先播放完全一致的匹配规则为本地命中曲目补 audioSpec.bitrate。
 
-    仅加展示前缀（如 "[flac 986kbps] "）：title/name 同步，guid/身份不变；
-    入库与本地匹配前经 strip_source_tag 剥净。匹配失败或曲库不可用静默跳过，
-    不阻断列表下发。
-    榜单缓存条目可能没有 guid，匹配键用列表下标合成。
+    歌名保持原样（剥离历史 "[本地已有]"/"[flac 986kbps]" 前缀），guid/身份不变；
+    官方客户端曲目信息弹窗据此显示码率，在线曲目无该字段显示 "-"。
+    匹配失败或曲库不可用静默跳过，不阻断列表下发。榜单缓存条目可能没有 guid，
+    匹配键用列表下标合成。
     """
     db_path = str(CONF.get("music_db") or dailyrec.music_db_path())
     indexed = [(str(i), obj) for i, obj in enumerate(objs or []) if isinstance(obj, dict)]
@@ -12126,13 +12122,21 @@ async def mark_local_hint_on_tracks(objs: list) -> int:
         return 0
     hits = 0
     for key, obj in indexed:
+        for field in ("title", "name"):
+            value = str(obj.get(field) or "")
+            stripped = _strip_local_hint_prefix(value)
+            if stripped != value:
+                obj[field] = stripped
         if key not in matches:
             continue
-        tag = local_hint_tag(matches[key])
-        for field in ("title", "name"):
-            value = _strip_local_hint_prefix(str(obj.get(field) or ""))
-            if value:
-                obj[field] = tag + value
+        bitrate_bps = local_hint_bitrate_bps(matches[key])
+        if bitrate_bps <= 0:
+            continue
+        spec = obj.get("audioSpec")
+        if not isinstance(spec, dict):
+            spec = {}
+            obj["audioSpec"] = spec
+        spec["bitrate"] = bitrate_bps
         hits += 1
     return hits
 
@@ -13514,8 +13518,6 @@ async def track_metadata(request: Request, subpath: str = ""):
     if local is not None:
         meta = local.get("meta") or {}
         title = _strip_local_hint_prefix(str(meta.get("title") or ""))
-        if title:
-            title = local_hint_tag(local, (local.get("audio_spec") or {}).get("bitrate")) + title
         data = {
             "title": title,
             "artist": str(meta.get("artist") or ""),

@@ -915,19 +915,22 @@ def test_dup_report_uses_local_first_rule(env):
 def test_mark_local_hint_on_tracks_keeps_guid_and_plays_local(env):
     _, wav_bytes = _seed_library_song(env)
     objs = [
-        {"guid": GUID_KUWO, "title": "晴天", "name": "晴天", "artist": "周杰伦", "album": "叶惠美"},
+        {"guid": GUID_KUWO, "title": "[flac 986kbps] 晴天", "name": "[flac 986kbps] 晴天",
+         "artist": "周杰伦", "album": "叶惠美"},
         {"guid": GUID_WY, "title": "晴天", "artist": "其他歌手", "album": "叶惠美"},
     ]
     assert asyncio.run(appmod.mark_local_hint_on_tracks(objs)) == 1
-    assert re.fullmatch(r"\[wav \d+kbps\] 晴天", objs[0]["title"])
+    assert objs[0]["title"] == "晴天"
     assert objs[0]["title"] == objs[0]["name"]
     assert "本地已有" not in objs[0]["title"]
     assert asyncio.run(appmod.mark_local_hint_on_tracks(objs)) == 1
-    assert objs[0]["title"].count("kbps") == 1
+    assert objs[0]["title"] == "晴天"
+    assert objs[0]["audioSpec"]["bitrate"] > 0
     assert objs[0]["guid"] == GUID_KUWO
     assert objs[1]["title"] == "晴天"
+    assert "audioSpec" not in objs[1]
     assert appmod.strip_source_tag(objs[0]["title"]) == "晴天"
-    assert appmod.local_hint_tag({"ext": "flac", "size": 40_000_000, "duration_s": 250}) == "[flac 1280kbps] "
+    assert appmod.local_hint_bitrate_bps({"ext": "flac", "size": 40_000_000, "duration_s": 250}) == 1_280_000
     appmod.register_online_meta(objs)
     with TestClient(app) as client:
         assert client.get("/music/api/v1/track/stream", params={"guid": GUID_KUWO}).content == wav_bytes
