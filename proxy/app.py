@@ -12107,10 +12107,12 @@ def _local_hint_needle(obj: dict) -> tuple[str, str, str]:
 
 
 async def mark_local_hint_on_tracks(objs: list) -> int:
-    """按与本地优先播放完全一致的匹配规则为本地命中曲目补 audioSpec.bitrate。
+    """按与本地优先播放完全一致的匹配规则为本地命中曲目补本地实测规格。
 
     歌名保持原样（剥离历史 "[本地已有]"/"[flac 986kbps]" 前缀），guid/身份不变；
-    官方客户端曲目信息弹窗据此显示码率，在线曲目无该字段显示 "-"。
+    顶层 format/size 供官方歌曲列表「格式」「大小」列直接显示本地文件规格，
+    audioSpec.bitrate/format/size 供曲目信息弹窗显示码率/格式/大小，
+    在线曲目仍显示在线规格且无码率（"-"）。
     匹配失败或曲库不可用静默跳过，不阻断列表下发。榜单缓存条目可能没有 guid，
     匹配键用列表下标合成。
     """
@@ -12130,14 +12132,30 @@ async def mark_local_hint_on_tracks(objs: list) -> int:
                 obj[field] = stripped
         if key not in matches:
             continue
-        bitrate_bps = local_hint_bitrate_bps(matches[key])
+        match = matches[key]
+        bitrate_bps = local_hint_bitrate_bps(match)
         if bitrate_bps <= 0:
             continue
+        local_ext = str(match.get("ext") or "").strip().lower().lstrip(".")
+        try:
+            local_size = int(match.get("size") or 0)
+        except (TypeError, ValueError):
+            local_size = 0
+        if local_ext:
+            obj["format"] = local_ext
+            obj["ext"] = local_ext
+        if local_size > 0:
+            obj["size"] = local_size
+            obj["file_size"] = local_size
         spec = obj.get("audioSpec")
         if not isinstance(spec, dict):
             spec = {}
             obj["audioSpec"] = spec
         spec["bitrate"] = bitrate_bps
+        if local_ext:
+            spec["format"] = local_ext
+        if local_size > 0:
+            spec["size"] = local_size
         hits += 1
     return hits
 

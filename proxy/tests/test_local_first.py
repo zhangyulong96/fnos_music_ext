@@ -934,9 +934,15 @@ def test_mark_local_hint_on_tracks_keeps_guid_and_plays_local(env):
     assert asyncio.run(appmod.mark_local_hint_on_tracks(objs)) == 1
     assert objs[0]["title"] == "晴天"
     assert objs[0]["audioSpec"]["bitrate"] > 0
+    assert objs[0]["format"] == "wav"
+    assert objs[0]["size"] == len(wav_bytes)
+    assert objs[0]["audioSpec"]["format"] == "wav"
+    assert objs[0]["audioSpec"]["size"] == len(wav_bytes)
     assert objs[0]["guid"] == GUID_KUWO
     assert objs[1]["title"] == "晴天"
     assert "audioSpec" not in objs[1]
+    assert "format" not in objs[1]
+    assert "size" not in objs[1]
     assert appmod.strip_source_tag(objs[0]["title"]) == "晴天"
     assert appmod.local_hint_bitrate_bps({"ext": "flac", "size": 40_000_000, "duration_s": 250}) == 1_280_000
     appmod.register_online_meta(objs)

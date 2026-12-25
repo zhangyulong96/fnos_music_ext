@@ -25,6 +25,15 @@ _MOD = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_MOD)
 serve = _MOD.serve
 socket_path_for = _MOD.socket_path_for
+_normalize_desktop_prefix = _MOD._normalize_desktop_prefix
+
+
+def test_normalize_desktop_prefix_fork():
+    head = b"GET /app/fnmusic-ext-fork/static/app.js?build=1 HTTP/2.0\r\nhost: 192.168.18.58\r\n\r\n"
+    assert _normalize_desktop_prefix(head) == (
+        b"GET /app/fnmusic-ext/static/app.js?build=1 HTTP/2.0\r\nhost: 192.168.18.58\r\n\r\n")
+    plain = b"GET /api/status HTTP/1.1\r\nhost: localhost\r\n\r\n"
+    assert _normalize_desktop_prefix(plain) == plain
 
 
 class _TestHTTPServer(ThreadingHTTPServer):
@@ -109,6 +118,14 @@ def test_socket_path_for_fpk_layout(tmp_path: Path):
     repo = app / "repo"
     repo.mkdir()
     assert socket_path_for(repo) == app / "fnmusic-ext.sock"
+
+
+def test_socket_path_for_fork_layout(tmp_path: Path):
+    app = tmp_path / "fnmusic-ext-fork"
+    (app / "ui").mkdir(parents=True)
+    repo = app / "repo"
+    repo.mkdir()
+    assert socket_path_for(repo) == app / "fnmusic-ext-fork.sock"
 
 
 class _SlowHandler(BaseHTTPRequestHandler):

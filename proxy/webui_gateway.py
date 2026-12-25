@@ -93,9 +93,13 @@ SELF_UPDATE_MAX_BODY = 4096
 
 def socket_path_for(base: Path) -> Path:
     """fpk 布局是 <应用目录>/repo。socket 必须放在应用目录下，桌面网关才找得到。"""
-    parent = base.resolve().parent
+    base = base.resolve()
+    parent = base.parent
     if (parent / "ui").is_dir() and base.name == "repo":
-        return parent / SOCK_NAME
+        # 独立版应用目录名（如 fnmusic-ext-fork）即应用中心注册的 gatewaySocket 名，
+        # 固定写 fnmusic-ext.sock 会让桌面网关连到失效的旧 socket。
+        name = f"{parent.name}.sock" if parent.name.startswith("fnmusic-ext-") else SOCK_NAME
+        return parent / name
     run = Path("/run/fnmusic-ext")
     run.mkdir(parents=True, exist_ok=True)
     return run / SOCK_NAME
@@ -813,6 +817,16 @@ def handle_self_update(client: socket.socket, head_raw: bytes, method: str, targ
         client.close()
 
 
+def _normalize_desktop_prefix(head_raw: bytes) -> bytes:
+    """独立版桌面网关前缀 /app/fnmusic-ext-fork 归一化为 WebUI 认的 /app/fnmusic-ext。"""
+    request_line, sep, rest = head_raw.partition(b"\r\n")
+    parts = request_line.split(b" ")
+    if len(parts) >= 2 and parts[1].startswith(b"/app/fnmusic-ext-fork"):
+        parts[1] = b"/app/fnmusic-ext" + parts[1][len(b"/app/fnmusic-ext-fork"):]
+        return b" ".join(parts) + sep + rest
+    return head_raw
+
+
 def _handle(client: socket.socket, upstream: tuple[str, int]) -> None:
     client.settimeout(CONNECT_TIMEOUT)
     head = _read_request_head(client)
@@ -820,6 +834,7 @@ def _handle(client: socket.socket, upstream: tuple[str, int]) -> None:
         client.close()
         return
     head_raw, headers = head
+    head_raw = _normalize_desktop_prefix(head_raw)
     maintenance = _maintenance_target(head_raw)
     if maintenance is not None:
         handle_maintenance(client, head_raw, *maintenance)

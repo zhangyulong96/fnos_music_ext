@@ -5,6 +5,7 @@ supervisorctl 与音源 HTTP 均离线：前者 monkeypatch，后者 MockTranspo
 from __future__ import annotations
 
 import importlib.util
+import asyncio
 import json
 import sys
 import time
@@ -3771,6 +3772,23 @@ def test_update_check_independent_package_skips_upstream(env_file, update_cache_
     assert data["has_update"] is False
     assert data["current_version"] == "v2.0.0"
     assert calls == []
+
+
+def test_desktop_prefix_middleware_accepts_fork_prefix():
+    captured = []
+
+    async def dummy_app(scope, receive, send):
+        captured.append(scope["path"])
+
+    mw = webui.DesktopPrefixMiddleware(dummy_app)
+
+    async def exercise():
+        for prefix in ("/app/fnmusic-ext", "/app/fnmusic-ext-fork"):
+            for path, expected in ((prefix, "/"), (prefix + "/api/status", "/api/status")):
+                await mw({"type": "http", "path": path, "raw_path": path.encode()}, None, None)
+                assert captured[-1] == expected
+
+    asyncio.run(exercise())
 
 
 def test_update_check_github_first(env_file, update_cache_clean):
