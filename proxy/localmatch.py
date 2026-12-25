@@ -32,6 +32,8 @@ _ARTIST_SPLIT_RE = re.compile(
     r"[/、，,;；|]| feat\. | ft\. | featuring | with ", re.IGNORECASE)
 _WS_RE = re.compile(r"\s+")
 _DB_ARTIST_SEP = "\x1f"   # GROUP_CONCAT 分隔符（与官方库读取口径一致）
+# 常见艺名前缀别名：QQ 音乐用「G.E.M.邓紫棋」，本地库常入库为「邓紫棋」
+_ARTIST_ALIAS_RE = re.compile(r"^(?:g\.e\.m\.?|gem)\s*(?=[\u4e00-\u9fff])", re.IGNORECASE)
 
 
 def normalize_text(value: str) -> str:
@@ -51,7 +53,7 @@ def split_artist_set(value: str) -> frozenset[str]:
         parts = raw.split(_DB_ARTIST_SEP)
     else:
         parts = _ARTIST_SPLIT_RE.split(raw)
-    return frozenset(name for name in (title_key(p) for p in parts) if name)
+    return frozenset(name for p in parts if (name := _ARTIST_ALIAS_RE.sub("", title_key(p))))
 
 
 _CANDIDATE_SQL = """

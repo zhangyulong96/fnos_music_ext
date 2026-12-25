@@ -853,6 +853,12 @@ def test_internal_single_space_is_part_of_title_and_artist_identity(env, title, 
     assert localmatch.split_artist_set("AB") != localmatch.split_artist_set("A B")
 
 
+def test_artist_alias_prefix_gem_matches_short_name(env):
+    _seed_library_song(env, title="唯一", artists=("邓紫棋",))
+    assert localmatch.split_artist_set("G.E.M.邓紫棋") == localmatch.split_artist_set("邓紫棋")
+    assert localmatch.resolve_in_library(CONF["music_db"], "唯一", "G.E.M.邓紫棋") is not None
+
+
 def test_registered_vo_preserves_complete_artist_set_for_local_match(env):
     _, audio = _seed_library_song(env, artists=("甲", "乙"))
     appmod.register_online_meta([{
