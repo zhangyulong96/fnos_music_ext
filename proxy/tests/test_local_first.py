@@ -298,6 +298,7 @@ def test_metadata_uses_local_specs_and_skips_online_detail(env):
     assert data["duration"] == 2000
     assert data["audioSpec"]["size"] == os.path.getsize(wav_path)
     assert data["audioSpec"]["format"] == "wav"
+    assert data["audioSpec"]["path"] == str(wav_path)
     assert env["musicbox"] == []   # 无取链预取、无在线详情
     assert env["musicdl"] == []
 
@@ -718,6 +719,7 @@ def test_corrupt_head_and_metadata_do_not_claim_local_specs(env):
         meta = client.get("/music/api/v1/track/metadata", params={"guid": GUID_KUWO})
         head = client.head("/music/api/v1/track/stream", params={"guid": GUID_KUWO})
     assert meta.json()["data"]["audioSpec"]["format"] == "mp3"
+    assert "/" not in meta.json()["data"]["audioSpec"]["path"]
     assert not head.headers.get("content-type", "").startswith("audio/wav")
 
 

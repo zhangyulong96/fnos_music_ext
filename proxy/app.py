@@ -2117,7 +2117,7 @@ def _track_artist_list(item: dict, guid: str, src: str, artist: str, album: str)
     return [{"guid": fake_official_guid(f"{guid}:artist"), "name": artist, "coverId": None}]
 
 
-def build_online_track(item: dict, mark_source: bool = False) -> dict:
+def build_online_track(item: dict, mark_source: bool = False, real_path: str = "") -> dict:
     """对齐飞牛前端 ZQ 解构 / _h() 期望：artists、album 对象、genres 数组、audioSpec、duration 毫秒。
 
     mark_source=True 时在 title/name 前加来源标记（仅搜索结果列表用）；
@@ -2154,9 +2154,10 @@ def build_online_track(item: dict, mark_source: bool = False) -> dict:
     except (TypeError, ValueError):
         file_size = 0
     cover = str(item.get("cover_url") or "")
-    # 虚拟文件不是曲库目录：保留格式后缀，但不暴露斜杠，避免 1.1.19
-    # 将其父路径误认为可在文件夹视图中定位的真实目录。
-    spec_path = f"{hashlib.sha256(guid.encode('utf-8')).hexdigest()}.{play_format}"
+    # 默认虚拟文件不是曲库目录：保留格式后缀，但不暴露斜杠，避免 1.1.19
+    # 将其父路径误认为可在文件夹视图中定位的真实目录；本地命中的曲目信息
+    # 则传入真实 NAS 路径，供管理员在曲目信息里看到文件位置并可定位目录。
+    spec_path = str(real_path or "") or f"{hashlib.sha256(guid.encode('utf-8')).hexdigest()}.{play_format}"
 
     artists_list = _track_artist_list(item, guid, src, artist, album)
     album_obj = {
@@ -6109,7 +6110,7 @@ def stub_online_info(guid: str) -> dict:
     }
 
 
-def build_metadata_payload(guid: str, data: dict | None) -> dict:
+def build_metadata_payload(guid: str, data: dict | None, real_path: str = "") -> dict:
     """飞牛 resolveTrackPlayback._h() 会无防护读取 data.track.genres.join / album / artists。
 
     缺 genres 或 album 不是对象时直接抛错，播放器跳过且不会请求 stream。
@@ -6117,7 +6118,7 @@ def build_metadata_payload(guid: str, data: dict | None) -> dict:
     info = dict(data or {})
     info.setdefault("id", song_id_from_online_guid(guid))
     info.setdefault("source", source_from_online_guid(guid))
-    vo = build_online_track(info)
+    vo = build_online_track(info, real_path=real_path)
     album_obj = vo["album"] if isinstance(vo.get("album"), dict) else {
         "name": str(vo.get("album") or ""),
         "guid": f"{guid}:album",
@@ -7468,7 +7469,7 @@ async def _proxy_diagnostic_status() -> dict:
                                          timeout=1.0) as client:
                 resp = await client.get("/_ext/livez")
                 data = resp.json() if resp.status_code == 200 else {}
-                owned = (isinstance(data, dict) and data.get("service") == "fnmusic-ext"
+                owned = (isinstance(data, dict) and data.get("service") == "fnmusic-ext-fork"
                          and data.get("pid") == os.getpid())
                 return {"status": "ok" if owned else "mismatch", "http_status": resp.status_code}
         except Exception as exc:
@@ -7551,7 +7552,7 @@ async def ext_livez(request: Request):
     ready = getattr(request.app.state, "takeover_listener_ready", None)
     if ready is not None:
         ready.set()
-    return {"ok": True, "service": "fnmusic-ext", "pid": os.getpid()}
+    return {"ok": True, "service": "fnmusic-ext-fork", "pid": os.getpid()}
 
 
 @app.get("/_ext/healthz")
@@ -13495,6 +13496,7 @@ async def track_metadata(request: Request, subpath: str = ""):
     if not is_online_guid(guid):
         return await forward_to_upstream(request, get_upstream_client(request.app))
 
+    real_path = ""
     # 本地命中：直接用本地音频规格（格式/大小/时长），跳过网易直链预取与在线详情请求
     local = await resolve_local_play(request, guid)
     if local is None:
@@ -13517,6 +13519,7 @@ async def track_metadata(request: Request, subpath: str = ""):
                              "meta": _online_meta_for_request(request, guid) or {}}
     if local is not None:
         meta = local.get("meta") or {}
+        real_path = str(local.get("path") or "")
         title = _strip_local_hint_prefix(str(meta.get("title") or ""))
         data = {
             "title": title,
@@ -13582,7 +13585,7 @@ async def track_metadata(request: Request, subpath: str = ""):
             title=str(data.get("title") or ""),
             artist=str(data.get("artist") or ""),
         )
-    payload = build_metadata_payload(guid, data)
+    payload = build_metadata_payload(guid, data, real_path=real_path)
     if guid in await _online_favorite_set(request):
         if isinstance(payload.get("data"), dict):
             payload["data"]["isFavorite"] = True
