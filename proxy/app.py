@@ -15824,11 +15824,19 @@ async def playlist_detail(request: Request):
             return auth_resp or JSONResponse(content={"code": -1, "msg": "unauthorized", "data": None}, status_code=401)
         fn_id = fn_entry["id"]
         tracks, name = fncharts.tracks_for(fn_id, user_guid, str(CONF.get("music_db") or dailyrec.music_db_path()))
+        if str(fn_id).startswith("qq-"):
+            for _ in range(30):
+                if not fncharts.qq_chart_busy(fn_id):
+                    break
+                await asyncio.sleep(0.5)
+                tracks, name = fncharts.tracks_for(fn_id, user_guid, str(CONF.get("music_db") or dailyrec.music_db_path()))
         cover = ""
         fn_fake = fake_official_guid(guid)
         if fn_id == "qq-hot" or str(fn_id).startswith("qq-top:"):
             cover = ("track_" + fn_fake) if fncharts.qq_cover_url(fn_id) else ""
-            track_count = fncharts.qq_chart_count(fn_id)
+            # 卡片曲目数与榜单列表一致：未匹配到任何曲目时退回原始榜单条目数
+            track_count = fncharts.qq_chart_display_count(fn_id)
+
         elif tracks:
             first = tracks[0]
             if fn_id == "local-top":
@@ -16125,12 +16133,19 @@ async def playlist_track_list(request: Request):
             size = int(request.query_params.get("size") or 50)
         except (TypeError, ValueError):
             size = 50
-        if size == -1:
+        if size == -1 or (page == 1 and str(fn_entry["id"]).startswith("qq-")):
+            # QQ 榜单实际曲目上限 100，客户端按页大小 30 请求时只展示第一页会与
+            # 外部卡片 trackCount=100 不一致；第一页直接下发全部匹配曲目。
             size = max(len(objs), 1)
         if size < 1:
             size = 50
         start = (page - 1) * size
         _schedule_chart_warmup(request, objs)
+        logger.info(
+            "chart list guid=%s page=%s size=%s raw_count=%s tracks=%d returned=%d",
+            fn_entry["id"], page, size, fncharts.qq_chart_count(fn_entry["id"]),
+            len(objs), len(objs[start:start + size]),
+        )
         return JSONResponse(content=disguise_client_json({
             "code": 0, "msg": "ok",
             "data": {"list": objs[start:start + size], "total": len(objs), "sort": request.query_params.get("sort") or ""},

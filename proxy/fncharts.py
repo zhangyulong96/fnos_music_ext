@@ -129,6 +129,14 @@ def qq_chart_count(cid: str) -> int:
         return int(_QQ_COUNT_MAP.get(cid) or QQ_CHART_LIMIT)
 
 
+def qq_chart_display_count(cid: str) -> int:
+    """卡片展示曲目数：与实际可下发的匹配曲目数一致，避免外面 100 首、点进去 30 首。"""
+    with _LOCK:
+        matched = len(_QQ_MATCHED_MAP.get(cid) or [])
+    raw = qq_chart_count(cid)
+    return min(matched, raw) if matched else raw
+
+
 def entry_from_guid(guid: str) -> dict | None:
     s = str(guid or "")
     if not s.startswith(GUID_PREFIX):
@@ -612,7 +620,7 @@ def cards(user_guid: str, db_path: str, fake_guid_fn, enabled: list[str] | None 
                     "coverId": cover,
                     "createdAt": ts,
                     "updatedAt": ts,
-                    "trackCount": qq_chart_count(c["id"]),
+                    "trackCount": qq_chart_display_count(c["id"]),
                     "isDaily": False,
                 })
                 continue

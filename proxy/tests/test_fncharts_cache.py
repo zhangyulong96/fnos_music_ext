@@ -140,3 +140,44 @@ def test_qq_chart_static_cover_routes_to_chart_pic(tmp_path, monkeypatch):
     assert resp.content == b"chart-cover"
     assert seen["url"] == "http://y.gtimg.cn/music/photo_new/chart.jpg"
     assert seen["guid"] == "fnchart:qq-hot"
+
+
+def test_qq_chart_detail_and_list_count_match(monkeypatch):
+    """外部卡片 trackCount 与点进榜单曲目数一致，客户端按 size=30 也要拿到完整榜单。"""
+    from fastapi.testclient import TestClient
+    from proxy import app as proxy_app
+
+    tracks = [_track(i, f"曲{i}") for i in range(1, 101)]
+    monkeypatch.setattr(fncharts, "tracks_for", lambda *a, **k: (tracks, "热歌"))
+    monkeypatch.setattr(fncharts, "qq_chart_busy", lambda *a: False)
+    monkeypatch.setattr(fncharts, "qq_chart_count", lambda *a: 100)
+    monkeypatch.setattr(proxy_app, "build_online_track", lambda it: dict(it))
+    monkeypatch.setattr(proxy_app, "register_online_meta", lambda objs: None)
+    monkeypatch.setattr(proxy_app, "_schedule_local_prewarm", lambda objs: None)
+    monkeypatch.setattr(proxy_app, "_schedule_chart_warmup", lambda *a, **k: None)
+
+    async def fake_auth(request, client):
+        return True, "u-test", None
+
+    async def fake_hint(objs):
+        return None
+
+    monkeypatch.setattr(proxy_app, "_probe_upstream_auth", fake_auth)
+    monkeypatch.setattr(proxy_app, "mark_local_hint_on_tracks", fake_hint)
+    fake = proxy_app.fake_official_guid("fnchart:qq-hot")
+    with TestClient(proxy_app.app) as client:
+        detail = client.get("/music/api/v1/playlist/detail", params={"guid": fake})
+        listing = client.get("/music/api/v1/track/playlist-detail/list",
+                             params={"playlistGUID": fake, "page": 1, "size": 30})
+    assert detail.status_code == 200 and listing.status_code == 200
+    assert detail.json()["data"]["trackCount"] == 100
+    data = listing.json()["data"]
+    assert data["total"] == 100 and len(data["list"]) == 100
+
+    # 榜单卡片数与可下发匹配数保持一致（原始 100 首中仅 97 首匹配到可播源）
+    with fncharts._LOCK:
+        fncharts._QQ_MATCHED_MAP["qq-hot"] = tracks[:97]
+        fncharts._QQ_MATCH_TS_MAP["qq-hot"] = time.time()
+    cards = fncharts.cards("u", "unused", lambda real: "f" * 32, enabled=["qq-hot"])
+    assert cards[0]["trackCount"] == 97
+    assert client.get("/music/api/v1/playlist/detail", params={"guid": fake}).json()["data"]["trackCount"] == 97
