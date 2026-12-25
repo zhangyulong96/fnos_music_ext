@@ -45,6 +45,7 @@
           <div class="nav-group-subs" id="nav-storage-subs" hidden>
             <button class="nav-item nav-sub" data-page="tee" type="button"><span>边听边存</span></button>
             <button class="nav-item nav-sub" data-page="dirs" type="button"><span>目录设置</span></button>
+            <button class="nav-item nav-sub" data-page="dup-check" type="button"><span>榜单查重</span></button>
           </div>
         </div>
         <div class="nav-group">
@@ -514,6 +515,30 @@
         </div>
       </section>
 
+      <section class="page" id="page-dup-check">
+        <div class="page-head">
+          <div>
+            <h2><span>榜单查重</span></h2>
+            <p class="page-sub">按歌名和完整歌手集合比对榜单与本地曲库，命中文件须在盘可读。</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">本地已有</div>
+          <div class="btn-row">
+            <button class="btn primary" id="dup-check-btn" type="button">开始查重</button>
+            <select class="input" id="dup-chart-filter" aria-label="按榜单筛选"><option value="">全部榜单</option></select>
+          </div>
+          <p id="dup-status" role="status" aria-live="polite"></p>
+          <div id="dup-summary" class="chip-grid" hidden></div>
+          <div id="dup-table-wrap" hidden>
+            <table class="data-table">
+              <thead><tr><th>榜单</th><th class="num">排名</th><th>歌曲</th><th>歌手</th><th>本地文件</th></tr></thead>
+              <tbody id="dup-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section class="page" id="page-exp-layout">
         <div class="page-head">
           <div>
@@ -776,6 +801,7 @@
       <div class="bottom-sub-menu" id="bottom-storage-menu" role="menu" hidden>
         <button class="bottom-sub-item" data-page="tee" role="menuitem" type="button">边听边存</button>
         <button class="bottom-sub-item" data-page="dirs" role="menuitem" type="button">目录设置</button>
+        <button class="bottom-sub-item" data-page="dup-check" role="menuitem" type="button">榜单查重</button>
       </div>
     </div>
     <div class="bottom-nav-group">

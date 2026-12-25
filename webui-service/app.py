@@ -3112,6 +3112,15 @@ async def api_maintenance_playback_cache_clear(request: Request, job_id: str = "
         status_code=501, detail="直连模式不支持清除试听与转码缓存，请在飞牛桌面内打开管理台")
 
 
+@app.get("/api/maintenance/chart-dup-report")
+async def api_maintenance_chart_dup_report():
+    """榜单曲目与本地曲库查重（宿主按本地优先播放同一规则比对）。"""
+    result = await _try_maintenance_socket("GET", "/api/maintenance/chart-dup-report", timeout=120.0)
+    if result is not None:
+        return result
+    raise HTTPException(status_code=501, detail="直连模式不支持榜单查重，请在飞牛桌面内打开管理台")
+
+
 @app.get("/api/maintenance/music-users")
 async def api_maintenance_music_users():
     """读取飞牛音乐用户。优先通过 maintenance socket 直连宿主。"""

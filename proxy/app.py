@@ -1841,6 +1841,9 @@ _SOURCE_TAG_LX_FALLBACK = "[lx] "
 # issue #57：无 VIP 权益账号的网易 VIP 曲目展示标记（点播只有试听，给用户预期）。
 # 独立于来源标记：所有出口的 VO 都可携带；入库/收藏命名前经 strip_source_tag 剥离。
 _SOURCE_TAG_VIP = "[VIP] "
+# 本地已有标记：在线曲目在官方曲库中存在可播同名同歌手文件时下发，
+# 与 VIP/来源标记一样由 strip_source_tag 在入库/命名/本地匹配前剥净。
+_SOURCE_TAG_LOCAL = "[本地已有] "
 
 # lx 搜索固定走平台官方接口（lxserver 内置 musicSdk），自定义源脚本仅参与播放链接解析，
 # 故逐曲归属 = 平台（item["lx_source"] / id "lx:<平台>:"）+ 脚本名（该平台唯一归属的
@@ -2015,7 +2018,7 @@ def strip_source_tag(title: str) -> str:
     业务命名前必须剥净。"""
     t = str(title or "")
     candidates = [_SOURCE_TAG_NETEASE, _SOURCE_TAG_MUSICDL, _SOURCE_TAG_LX_FALLBACK,
-                  _SOURCE_TAG_VIP, *_SOURCE_TAG_BY_PLATFORM.values(), *_LX_DISPLAY_TAGS]
+                  _SOURCE_TAG_VIP, _SOURCE_TAG_LOCAL, *_SOURCE_TAG_BY_PLATFORM.values(), *_LX_DISPLAY_TAGS]
     script_parts = {"lx", *_LX_SCRIPT_MAP_CACHE["by_platform"].values()}
     for entry in _lx_source_entries():
         name = str(entry.get("name") or "").strip()
@@ -6949,6 +6952,34 @@ async def _start_playback_cache_manual_clear() -> tuple[int, dict]:
     return 202, {"ok": True, "job": dict(job)}
 
 
+def _chart_dup_report_data() -> dict:
+    """构建全部 QQ 榜单缓存与本地曲库的查重报告（与本地优先播放同规则）。"""
+    db_path = str(CONF.get("music_db") or dailyrec.music_db_path())
+    charts = []
+    for entry in fncharts.catalog():
+        cid = str(entry.get("id") or "")
+        if cid != "qq-hot" and not cid.startswith("qq-top:"):
+            continue
+        doc = fncharts._qq_chart_load(cid)
+        if not doc:
+            continue
+        tracks = []
+        for item in doc.get("matched") or []:
+            if not isinstance(item, dict):
+                continue
+            tracks.append({
+                "rank": item.get("chart_rank"),
+                "guid": str(item.get("guid") or ""),
+                "title": str(item.get("title") or ""),
+                "artist": str(item.get("artist") or ""),
+                "album": str(item.get("album") or ""),
+            })
+        charts.append({"id": cid, "name": str(doc.get("name") or entry.get("name") or cid),
+                       "ts": doc.get("ts"), "tracks": tracks})
+    report = localmatch.dup_report(charts, db_path)
+    return {"ok": True, "db_path": db_path, "generated_at": int(time.time()), **report}
+
+
 async def _maintenance_request(method: str, path: str, body: dict) -> tuple[int, dict]:
     global _maintenance_task, _organize_task, _last_organize_job
     if method == "GET":
@@ -6959,6 +6990,8 @@ async def _maintenance_request(method: str, path: str, body: dict) -> tuple[int,
             if not job:
                 return 404, {"ok": False, "error": "任务不存在或服务已重启，请重新执行清理"}
             return 200, {"ok": True, "job": dict(job)}
+        if path == "/api/maintenance/chart-dup-report":
+            return 200, await asyncio.to_thread(_chart_dup_report_data)
         if path == "/api/maintenance/music-users":
             try:
                 users = await asyncio.to_thread(list_music_users)
@@ -12031,6 +12064,43 @@ def _local_needle_provider(request: Request, guid: str):
     return needle
 
 
+def _local_hint_needle(obj: dict) -> tuple[str, str, str]:
+    title = strip_source_tag(str(obj.get("title") or obj.get("name") or ""))
+    artist = str(obj.get("artist") or "")
+    if not artist and isinstance(obj.get("artists"), list):
+        artist = "\x1f".join(name for name in (_person_name(v) for v in obj["artists"]) if name)
+    album = str(obj.get("albumName") or "")
+    if not album and isinstance(obj.get("album"), dict):
+        album = str(obj["album"].get("name") or "")
+    return title, artist, album
+
+
+async def mark_local_hint_on_tracks(objs: list) -> int:
+    """按与本地优先播放完全一致的匹配规则标注「本地已有」，返回命中数。
+
+    仅加展示前缀：title/name 同步，guid/身份不变；入库与本地匹配前经
+    strip_source_tag 剥净。匹配失败或曲库不可用静默跳过，不阻断列表下发。
+    榜单缓存条目可能没有 guid，匹配键用列表下标合成。
+    """
+    db_path = str(CONF.get("music_db") or dailyrec.music_db_path())
+    indexed = [(str(i), obj) for i, obj in enumerate(objs or []) if isinstance(obj, dict)]
+    needles = {key: _local_hint_needle(obj) for key, obj in indexed}
+    try:
+        matches = await asyncio.to_thread(localmatch.resolve_many, needles, db_path)
+    except Exception:  # noqa: BLE001 — 提示是增强，不能影响曲目列表
+        return 0
+    hits = 0
+    for key, obj in indexed:
+        if key not in matches:
+            continue
+        for field in ("title", "name"):
+            value = str(obj.get(field) or "")
+            if value and not value.startswith(_SOURCE_TAG_LOCAL):
+                obj[field] = _SOURCE_TAG_LOCAL + value
+        hits += 1
+    return hits
+
+
 async def resolve_local_play(request: Request, guid: str, *, probe: bool = True) -> "dict | None":
     """本地优先解析：曲库匹配 → 故障指纹检查 →（可选）音轨探测；失败返回 None。
 
@@ -13407,8 +13477,11 @@ async def track_metadata(request: Request, subpath: str = ""):
                              "meta": _online_meta_for_request(request, guid) or {}}
     if local is not None:
         meta = local.get("meta") or {}
+        title = str(meta.get("title") or "")
+        if title and not title.startswith(_SOURCE_TAG_LOCAL):
+            title = _SOURCE_TAG_LOCAL + title
         data = {
-            "title": str(meta.get("title") or ""),
+            "title": title,
             "artist": str(meta.get("artist") or ""),
             "album": str(meta.get("album") or local.get("album") or ""),
             "duration_s": float(local.get("duration_s") or 0),
@@ -15915,6 +15988,7 @@ async def playlist_track_list(request: Request):
         else:
             objs = [build_online_track(it) for it in tracks]
             register_online_meta(objs)
+            await mark_local_hint_on_tracks(objs)
         if str(fn_entry["id"]).startswith("qq-"):
             for _ in range(30):
                 if not fncharts.qq_chart_busy(fn_entry["id"]):
@@ -15923,6 +15997,7 @@ async def playlist_track_list(request: Request):
                 tracks, _name = fncharts.tracks_for(fn_entry["id"], user_guid, "")
                 objs = [build_online_track(it) for it in tracks]
                 register_online_meta(objs)
+                await mark_local_hint_on_tracks(objs)
         try:
             page = max(int(request.query_params.get("page") or 1), 1)
         except (TypeError, ValueError):

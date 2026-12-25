@@ -84,6 +84,7 @@ USER_STORAGE_PATH = MAINTENANCE_ROOT + "/user-storage"
 SCAN_ADMIN_TEST_PATH = MAINTENANCE_ROOT + "/scan-admin-test"
 SCAN_USER_PATH = MAINTENANCE_ROOT + "/scan-user"
 LLM_TEST_PATH = MAINTENANCE_ROOT + "/llm-test"
+DUP_REPORT_PATH = MAINTENANCE_ROOT + "/chart-dup-report"
 ORGANIZE_LAYOUTS = frozenset(("flat", "artist", "album", "artist_album"))
 SELF_UPDATE_ROOT = "/api/self-update"
 SELF_UPDATE_MAX_HEADER = 16 * 1024
@@ -570,8 +571,9 @@ def handle_maintenance(client: socket.socket, head_raw: bytes, method: str, targ
         scan_admin_test_route = method == "POST" and target == SCAN_ADMIN_TEST_PATH
         scan_user_route = method == "POST" and target == SCAN_USER_PATH
         llm_test_route = method == "POST" and target == LLM_TEST_PATH
+        dup_report_route = method == "GET" and target == DUP_REPORT_PATH
         if not (cleanup_route or playback_clear_route or organize_route or users_route or user_storage_route
-                or scan_admin_test_route or scan_user_route or llm_test_route):
+                or scan_admin_test_route or scan_user_route or llm_test_route or dup_report_route):
             client.sendall(_json_response(404, {"ok": False, "error": "未知维护接口"}))
             return
         if "transfer-encoding" in headers:
@@ -646,7 +648,8 @@ def handle_maintenance(client: socket.socket, head_raw: bytes, method: str, targ
         elif body:
             raise ValueError("查询不允许请求体")
         remote = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        remote.settimeout(LLM_TEST_TIMEOUT if target == LLM_TEST_PATH else MAINTENANCE_TIMEOUT)
+        remote.settimeout(120.0 if target == DUP_REPORT_PATH
+                          else (LLM_TEST_TIMEOUT if target == LLM_TEST_PATH else MAINTENANCE_TIMEOUT))
         remote.connect(MAINTENANCE_SOCKET)
         remote.sendall((f"{method} {target} HTTP/1.1\r\nHost: localhost\r\n"
                         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body)

@@ -538,7 +538,7 @@ function switchPage(page) {
   $$(".page").forEach((el) => el.classList.toggle("active", el.id === "page-" + page));
   $$("[data-page]").forEach((el) => el.classList.toggle("active", el.dataset.page === page));
 
-  const isStorageSub = page === "tee" || page === "dirs";
+  const isStorageSub = page === "tee" || page === "dirs" || page === "dup-check";
   const isAdvancedSub = page === "llm" || page === "lx" || page === "search";
   const isExperimentalSub = page === "exp-direct" || page === "exp-musicdl-search" || page === "exp-layout" || page === "exp-cleanup";
 
@@ -5330,6 +5330,59 @@ $("#cleanup-confirm-btn").addEventListener("click", startCleanup);
 $("#cleanup-modal").addEventListener("click", (ev) => {
   if (ev.target === ev.currentTarget) closeCleanupModal();
 });
+
+// 榜单查重：后端与本地优先播放共用同一匹配算法，页面只做展示与筛选。
+let dupReportData = null;
+function renderDupTable() {
+  const filter = $("#dup-chart-filter").value;
+  const charts = (dupReportData && dupReportData.charts) || [];
+  const rows = [];
+  charts.forEach((chart) => {
+    if (filter && chart.id !== filter) return;
+    (chart.items || []).forEach((item) => rows.push({ chart: chart.name, ...item }));
+  });
+  $("#dup-tbody").innerHTML = rows.map((item) =>
+    `<tr><td>${escapeHtml(item.chart || "-")}</td>`
+    + `<td class="num">${escapeHtml(item.rank ?? "-")}</td>`
+    + `<td>${escapeHtml(item.title || "-")}</td>`
+    + `<td>${escapeHtml(item.artist || "-")}</td>`
+    + `<td title="${escapeHtml(item.local_path || "")}">${escapeHtml(item.local_path || "-")}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="muted">当前筛选下没有本地已有的曲目</td></tr>`;
+  $("#dup-table-wrap").hidden = false;
+}
+
+async function runDupCheck() {
+  const btn = $("#dup-check-btn");
+  btn.disabled = true;
+  $("#dup-status").textContent = "正在比对榜单与本地曲库…";
+  $("#dup-summary").hidden = true;
+  $("#dup-table-wrap").hidden = true;
+  try {
+    const data = await api("/api/maintenance/chart-dup-report", {}, 120000);
+    if (!data || !data.ok) throw new Error((data && data.error) || "查重失败");
+    dupReportData = data;
+    const filter = $("#dup-chart-filter");
+    const current = filter.value;
+    filter.innerHTML = `<option value="">全部榜单</option>`
+      + (data.charts || []).map((c) =>
+        `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}（${c.matched}/${c.total}）</option>`).join("");
+    filter.value = current;
+    $("#dup-summary").innerHTML =
+      `<span class="chip">榜单曲目 ${escapeHtml(data.total_tracks ?? 0)}</span>`
+      + `<span class="chip">本地已有 ${escapeHtml(data.matched_count ?? 0)}</span>`
+      + `<span class="chip">比对曲库 ${escapeHtml(data.db_path || "-")}</span>`;
+    $("#dup-summary").hidden = false;
+    $("#dup-status").textContent = "";
+    renderDupTable();
+  } catch (exc) {
+    $("#dup-status").textContent = "查重失败：" + exc.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("#dup-check-btn").addEventListener("click", runDupCheck);
+$("#dup-chart-filter").addEventListener("change", () => { if (dupReportData) renderDupTable(); });
 window.addEventListener("keydown", (ev) => {
   const modal = $("#cleanup-modal").hidden ? $("#organize-modal") : $("#cleanup-modal");
   if (modal.hidden) return;

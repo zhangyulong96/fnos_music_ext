@@ -24,6 +24,7 @@ USER_STORAGE_PATH = "/api/maintenance/user-storage"
 SCAN_ADMIN_TEST_PATH = "/api/maintenance/scan-admin-test"
 SCAN_USER_PATH = "/api/maintenance/scan-user"
 LLM_TEST_PATH = "/api/maintenance/llm-test"
+DUP_REPORT_PATH = "/api/maintenance/chart-dup-report"
 FS_CHECK_PATH = "/api/fs-check"
 DIAGNOSTICS_PATH = "/api/diagnostics/status"
 LAYOUTS = frozenset(("flat", "artist", "album", "artist_album"))
@@ -60,9 +61,10 @@ def _route(method: str, path: str) -> bool:
             or (method == "GET" and re.fullmatch(CLEANUP_PATH + r"/[0-9a-fA-F]{32}", path) is not None)
             or (method == "GET" and re.fullmatch(PLAYBACK_CLEAR_PATH + r"/[0-9a-fA-F]{32}", path) is not None)
             or (method == "POST" and path == ORGANIZE_PATH)
-            or (method == "GET" and (path == ORGANIZE_PATH or
+             or (method == "GET" and (path == ORGANIZE_PATH or
                 re.fullmatch(ORGANIZE_PATH + r"/[0-9a-fA-F]{32}", path) is not None))
-            or (method == "POST" and path == FS_CHECK_PATH))
+             or (method == "POST" and path == FS_CHECK_PATH)
+             or (method == "GET" and path == DUP_REPORT_PATH))
 
 
 def _validate_body(method: str, path: str, body):
@@ -222,7 +224,9 @@ async def start(loop, callback, path=DEFAULT_SOCKET):
                     raise ValueError("GET body is unsupported")
                 else:
                     body = {}
-            callback_timeout = LLM_TEST_CALLBACK_TIMEOUT if target == LLM_TEST_PATH else CALLBACK_TIMEOUT
+            callback_timeout = (120.0 if target == DUP_REPORT_PATH
+                                else (LLM_TEST_CALLBACK_TIMEOUT if target == LLM_TEST_PATH
+                                      else CALLBACK_TIMEOUT))
             status, payload = await asyncio.wait_for(callback(method, target, body), callback_timeout)
             if type(status) is not int or not 200 <= status <= 599 or not isinstance(payload, dict):
                 raise RuntimeError("Invalid callback response")

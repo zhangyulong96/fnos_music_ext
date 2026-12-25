@@ -888,3 +888,58 @@ def test_local_layout_range_reset_when_library_becomes_unavailable(env, failure)
         assert seek.status_code == 206 and seek.content == ONLINE_MP3[50:]
         assert [c["range"] for c in env["musicdl"] if c["path"] == "/stream"] == ["bytes=50-"]
         assert appmod._sanitize_stale_local_range(GUID_KUWO, "bytes=50-") == "bytes=50-"
+
+
+# === 榜单查重与「本地已有」提示 ===
+
+def test_dup_report_uses_local_first_rule(env):
+    path, _ = _seed_library_song(env)
+    charts = [{"id": "qq-hot", "name": "热歌榜", "tracks": [
+        {"rank": 1, "guid": "online:kuwo:1", "title": "晴天", "artist": "周杰伦", "album": "叶惠美"},
+        {"rank": 2, "guid": "online:kuwo:2", "title": "[本地已有] 晴天", "artist": "周杰伦", "album": "叶惠美"},
+        {"rank": 3, "guid": "online:kuwo:3", "title": "晴天", "artist": "其他歌手", "album": "叶惠美"},
+        {"rank": 4, "guid": "online:kuwo:4", "title": "晴天", "artist": "周杰伦", "album": "其他专辑"},
+    ]}]
+    report = localmatch.dup_report(charts, CONF["music_db"])
+    assert report["total_tracks"] == 4
+    # 专辑仅作同分优选而非硬条件，歌手不同才排除
+    assert report["matched_count"] == 3
+    items = report["charts"][0]["items"]
+    assert [i["rank"] for i in items] == [1, 2, 4]
+    assert all(i["local_path"] == path for i in items)
+    assert items[0]["local_format"] == "wav"
+    # 同一首歌在报告与本地优先播放中命中同一条本地文件
+    assert localmatch.resolve_in_library(CONF["music_db"], "晴天", "周杰伦")["path"] == path
+
+
+def test_mark_local_hint_on_tracks_keeps_guid_and_plays_local(env):
+    _, wav_bytes = _seed_library_song(env)
+    objs = [
+        {"guid": GUID_KUWO, "title": "晴天", "name": "晴天", "artist": "周杰伦", "album": "叶惠美"},
+        {"guid": GUID_WY, "title": "晴天", "artist": "其他歌手", "album": "叶惠美"},
+    ]
+    assert asyncio.run(appmod.mark_local_hint_on_tracks(objs)) == 1
+    assert objs[0]["title"] == "[本地已有] 晴天"
+    assert objs[0]["name"] == "[本地已有] 晴天"
+    assert objs[0]["guid"] == GUID_KUWO
+    assert objs[1]["title"] == "晴天"
+    assert appmod.strip_source_tag(objs[0]["title"]) == "晴天"
+    appmod.register_online_meta(objs)
+    with TestClient(app) as client:
+        assert client.get("/music/api/v1/track/stream", params={"guid": GUID_KUWO}).content == wav_bytes
+        assert not env["musicdl"]
+
+
+def test_chart_dup_report_maintenance_endpoint(env, monkeypatch):
+    path, _ = _seed_library_song(env)
+    monkeypatch.setattr(appmod.fncharts, "catalog",
+                        lambda: [{"id": "qq-hot", "name": "热歌榜"}])
+    monkeypatch.setattr(appmod.fncharts, "_qq_chart_load",
+                        lambda cid: {"ts": 1, "name": "热歌榜", "matched": [
+                            {"chart_rank": 1, "guid": GUID_KUWO, "title": "晴天",
+                             "artist": "周杰伦", "album": "叶惠美"}]})
+    status, payload = asyncio.run(appmod._maintenance_request(
+        "GET", "/api/maintenance/chart-dup-report", {}))
+    assert status == 200 and payload["ok"] is True
+    assert payload["total_tracks"] == 1 and payload["matched_count"] == 1
+    assert payload["charts"][0]["items"][0]["local_path"] == path

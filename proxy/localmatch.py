@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -71,6 +72,18 @@ _CANDIDATE_SQL = """
 """
 
 
+def _privileged_read():
+    """官方曲库只读租约：降权后的运行身份过不了 flynos trim.music 目录 ACL。"""
+    try:
+        from . import musicdb
+    except ImportError:
+        try:
+            import musicdb
+        except ImportError:
+            return contextlib.nullcontext()
+    return musicdb.privileged_read()
+
+
 def _readable_audio_file(path: str) -> tuple[int, float] | None:
     """文件在盘、非空且可读才可用；返回 (size, mtime) 指纹。"""
     try:
@@ -130,20 +143,21 @@ def resolve_in_library(db_path: str, title: str, artist: str, album: str = "") -
     title_s = str(title or "").strip()
     if not title_s or not str(artist or "").strip():
         return None
-    if not db_path or not os.path.exists(db_path):
-        raise sqlite3.OperationalError("library unavailable")
     needle_title = title_key(title_s)
     needle_artists = split_artist_set(artist)
     if not needle_artists:
         return None
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
-    con.row_factory = sqlite3.Row
-    con.create_function("local_title", 1, title_key, deterministic=True)
-    try:
-        rows = [dict(row) for row in con.execute(_CANDIDATE_SQL, (needle_title,))]
-        return _select_candidate(rows, needle_title, needle_artists, album)
-    finally:
-        con.close()
+    with _privileged_read():
+        if not db_path or not os.path.exists(db_path):
+            raise sqlite3.OperationalError("library unavailable")
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+        con.row_factory = sqlite3.Row
+        con.create_function("local_title", 1, title_key, deterministic=True)
+        try:
+            rows = [dict(row) for row in con.execute(_CANDIDATE_SQL, (needle_title,))]
+        finally:
+            con.close()
+    return _select_candidate(rows, needle_title, needle_artists, album)
 
 
 def resolve_guid(guid: str, needle_fn, db_path: str) -> "dict | None":
@@ -202,6 +216,133 @@ def resolve_guid(guid: str, needle_fn, db_path: str) -> "dict | None":
             if len(_MISSES) > _ENTRY_CAP:
                 _MISSES.clear()
     return dict(match) if match else None
+
+
+def resolve_many(needles: dict[str, tuple[str, str, str]], db_path: str) -> dict[str, dict]:
+    """批量按规范化歌名+完整歌手集合匹配可播本地文件；返回 {key: match}。
+
+    单次只读扫描官方曲库，复用 _select_candidate 的同一复核/优选规则，
+    保证列表「本地已有」提示与本地优先播放命中同一条本地文件。
+    """
+    titles = {title_key(str(values[0] or "")) for values in needles.values() if values}
+    titles.discard("")
+    if not titles:
+        return {}
+    with _privileged_read():
+        if not db_path or not os.path.exists(db_path):
+            return {}
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+        con.row_factory = sqlite3.Row
+        con.create_function("local_title", 1, title_key, deterministic=True)
+        try:
+            placeholders = ",".join("?" for _ in titles)
+            rows = [dict(row) for row in con.execute(
+                f"""SELECT t.id, t.guid, t.title, t.duration_ms,
+                           af.path, af.size, af.suffix,
+                           al.name AS album,
+                           (SELECT GROUP_CONCAT(a.name, char(31))
+                              FROM track_artist ta JOIN artist a ON a.id = ta.artist_id
+                             WHERE ta.track_id = t.id) AS artist_values
+                      FROM track t
+                      JOIN audio_file af ON af.id = t.audio_file_id
+                      LEFT JOIN album al ON al.id = t.album_id
+                     WHERE local_title(t.title) IN ({placeholders})
+                       AND t.is_audio_file_deleted = 0
+                       AND t.is_admin_deleted = 0
+                       AND t.is_cue = 0
+                       AND af.is_physical_file_deleted = 0""",
+                tuple(sorted(titles)))]
+        except sqlite3.Error:
+            return {}
+        finally:
+            con.close()
+    # 复用 _select_candidate：其仅依赖 Python 侧规范化与文件可读性
+    by_title: dict[str, list[dict]] = {}
+    for row in rows:
+        by_title.setdefault(title_key(row.get("title") or ""), []).append(row)
+    out: dict[str, dict] = {}
+    for key, values in needles.items():
+        if not values or len(values) < 2:
+            continue
+        needle_title = title_key(str(values[0] or ""))
+        needle_artists = split_artist_set(str(values[1] or ""))
+        if not needle_title or not needle_artists:
+            continue
+        match = _select_candidate(by_title.get(needle_title, []), needle_title,
+                                  needle_artists, str(values[2] or "") if len(values) > 2 else "")
+        if match is not None:
+            out[key] = match
+    return out
+
+
+def dup_report(charts: list, db_path: str) -> dict:
+    """榜单 vs 本地曲库查重报告（与本地优先播放同一匹配算法）。
+
+    charts: [{"id": str, "name": str, "tracks": [{"rank", "guid", "title",
+             "artist", "album"}]}]。按规范化歌名 + 完整歌手集合求交，
+    专辑仅作同分优选，文件须在盘可读；展示前缀由调用方剥净。
+    榜单缓存条目不一定带 guid，匹配键用 (chart_index, item_index) 合成。
+    """
+    needles: dict[str, tuple[str, str, str]] = {}
+    indexed: list[tuple[dict, list[tuple[str, dict]]]] = []
+    for ci, chart in enumerate(charts or []):
+        if not isinstance(chart, dict):
+            continue
+        entries: list[tuple[str, dict]] = []
+        for ii, item in enumerate(chart.get("tracks") or []):
+            if not isinstance(item, dict):
+                continue
+            key = f"{ci}:{ii}"
+            entries.append((key, item))
+            title = str(item.get("title") or "")
+            for tag in ("[本地已有] ", "[VIP] "):
+                if title.startswith(tag):
+                    title = title[len(tag):]
+            artist = str(item.get("artist") or "")
+            if not artist and isinstance(item.get("artists"), list):
+                artist = "\x1f".join(str(x.get("name") or "") for x in item["artists"]
+                                     if isinstance(x, dict) and x.get("name"))
+            album = str(item.get("album") or "")
+            if not album and isinstance(item.get("albumName"), str):
+                album = item["albumName"]
+            needles[key] = (title, artist, album)
+        indexed.append((chart, entries))
+    matches = resolve_many(needles, db_path)
+    out_charts = []
+    total = hit_total = 0
+    for chart, entries in indexed:
+        items = []
+        for key, item in entries:
+            match = matches.get(key)
+            if match is None:
+                continue
+            guid = str(item.get("guid") or "")
+            items.append({
+                "rank": item.get("rank"),
+                "guid": guid,
+                "title": str(item.get("title") or ""),
+                "artist": str(item.get("artist") or ""),
+                "album": str(item.get("album") or ""),
+                "local_path": str(match.get("path") or ""),
+                "local_title": str(item.get("title") or ""),
+                "local_artist": str(item.get("artist") or ""),
+                "local_album": str(match.get("album") or ""),
+                "local_format": str(match.get("ext") or ""),
+                "local_size": int(match.get("size") or 0),
+                "local_duration_ms": round(float(match.get("duration_s") or 0) * 1000),
+            })
+        n = len(entries)
+        total += n
+        hit_total += len(items)
+        out_charts.append({
+            "id": chart.get("id") or "",
+            "name": chart.get("name") or "",
+            "ts": chart.get("ts"),
+            "total": n,
+            "matched": len(items),
+            "items": items,
+        })
+    return {"total_tracks": total, "matched_count": hit_total, "charts": out_charts}
 
 
 def invalidate(guid: str) -> None:
