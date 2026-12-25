@@ -5386,7 +5386,9 @@ def _valid_fake_guid_mapping(fake: object, real: object) -> bool:
         return False
     if not re.fullmatch(r"[0-9a-f]{32}", fake):
         return False
-    if not real.startswith("online:") or any(ch in real for ch in "\r\n\t\0"):
+    # 榜单/歌单伪 guid 形如 fnchart:qq-top:59，与在线曲目同样需要跨重启反查；
+    # 下方 md5 校验已保证映射未被伪造，无需限定 real 必须以 online: 开头。
+    if ":" not in real or any(ch in real for ch in "\r\n\t\0"):
         return False
     return hashlib.md5(f"fnmusic-ext::{real}".encode()).hexdigest() == fake
 
@@ -5953,6 +5955,12 @@ def ensure_registry_warm() -> None:
         _load_fake_guid_registry_persisted(force=True)
     except Exception as e:
         logger.debug("fake guid registry restore failed: %s", type(e).__name__)
+    # 榜单卡片 guid 是确定性 md5，重启后客户端仍持有旧卡片 id；预热目录内全部榜单映射
+    try:
+        for c in list(fncharts.catalog()) + list(fncharts._qqpl_catalog()):
+            fake_official_guid(fncharts.GUID_PREFIX + str(c["id"]))
+    except Exception as e:
+        logger.debug("fncharts fake guid warm failed: %s", type(e).__name__)
     for directory in (CONF.get("fav_dir") or os.path.join(_HOME, "online_favorites"),
                       CONF.get("plt_dir") or os.path.join(_HOME, "playlist_tracks"),
                       dailyrec.play_history_dir(),

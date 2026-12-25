@@ -71,3 +71,22 @@ def test_registry_compacts_to_max(monkeypatch, tmp_path):
     saved = {json.loads(r)["fake"] for r in rows}
     assert saved == set(fakes[-3:])
     assert pa._FAKE_GUID_PERSIST_COUNT == 3
+
+
+def test_fnchart_guid_survives_restart(monkeypatch, tmp_path):
+    """榜单卡片 guid 也必须跨重启反查，否则点开香港/动漫榜单会变成空歌单。"""
+    from proxy import fncharts
+    path = tmp_path / "fake_guid_registry.jsonl"
+    monkeypatch.setattr(pa, "_FAKE_GUID_REGISTRY_PATH", str(path))
+    monkeypatch.setattr(pa, "_FAKE_GUID_PERSIST_MAX", 100)
+    monkeypatch.setattr(pa, "_FAKE_GUID_PERSIST_LOCK", pa.threading.RLock())
+    _reset_in_memory_registry(monkeypatch)
+    real = fncharts.GUID_PREFIX + "qq-top:59"
+    fake = pa.fake_official_guid(real)
+    assert json.loads(path.read_text(encoding="utf-8").splitlines()[-1]) == {"fake": fake, "real": real}
+
+    _reset_in_memory_registry(monkeypatch)
+    monkeypatch.setattr(pa, "_iter_registry_jsons", lambda *_args, **_kwargs: iter(()))
+    pa.ensure_registry_warm()
+    assert pa.resolve_real_guid("track_" + fake) == real
+    assert fncharts.entry_from_guid(pa.resolve_real_guid(fake))["id"] == "qq-top:59"
