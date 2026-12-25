@@ -276,6 +276,7 @@ remove_owned_container() {
 }
 
 APP_IMAGE="fnmusic-sources:latest"
+BRIDGE_IMAGE="fnmusic-music-bridge:latest"
 BUILD_FINGERPRINT_LABEL="io.fnmusic-ext.build-fingerprint"
 
 # ------------------------------------------------------------------------------
@@ -305,7 +306,12 @@ app_image_bundle_mode() {
     case "${FNMUSIC_IMAGE_BUNDLE:-auto}" in
         1|true|yes) echo "bundle" ;;
         0|false|no) echo "build" ;;
-        *) [ -f "$(fnmusic_image_bundle_dir)/manifest.json" ] && echo "bundle" || echo "build" ;;
+        *) if [ -f "$(fnmusic_image_bundle_dir)/manifest.json" ] \
+              && [ -f "$(fnmusic_image_bundle_dir)/bridge/manifest.json" ]; then
+               echo "bundle"
+           else
+               echo "build"
+           fi ;;
     esac
 }
 
@@ -322,6 +328,19 @@ ensure_app_image() {
             log_err "随包镜像资产校验/导入失败（回退现场构建请设 FNMUSIC_IMAGE_BUNDLE=0）。"
             return 1
         fi
+        local bridge_bundle
+        bridge_bundle="$(fnmusic_image_bundle_dir)/bridge"
+        if [ ! -f "${bridge_bundle}/manifest.json" ]; then
+            log_err "镜像资产缺少 music-bridge 清单（请更新安装包，或设 FNMUSIC_IMAGE_BUNDLE=0 现场构建）。"
+            return 1
+        fi
+        log_info "使用随包预构建 music-bridge 镜像（离线路径）。"
+        if ! python3 "${BASE_DIR}/proxy/image_bundle.py" ensure \
+                --bundle-dir "${bridge_bundle}" \
+                --docker-cmd "$(fnmusic_docker_prefix)"; then
+            log_err "随包 music-bridge 镜像资产校验/导入失败。"
+            return 1
+        fi
         run_docker compose -f "${BASE_DIR}/docker-compose.yml" up -d --no-build --pull never || return 1
         return 0
     fi
@@ -336,8 +355,20 @@ compute_build_fingerprint() {
     python3 "${BASE_DIR}/proxy/build_fingerprint.py" --repo "${BASE_DIR}" <<< "${config}"
 }
 
+compute_bridge_build_fingerprint() {
+    local config
+    config="$(run_docker compose -f "${BASE_DIR}/docker-compose.yml" config --format json)" || return 1
+    python3 "${BASE_DIR}/proxy/build_fingerprint.py" --repo "${BASE_DIR}" \
+        --service fnmusic-music-bridge <<< "${config}"
+}
+
 app_image_fingerprint() {
     run_docker image inspect "${APP_IMAGE}" \
+        --format "{{index .Config.Labels \"${BUILD_FINGERPRINT_LABEL}\"}}" 2>/dev/null || true
+}
+
+bridge_image_fingerprint() {
+    run_docker image inspect "${BRIDGE_IMAGE:-fnmusic-music-bridge:latest}" \
         --format "{{index .Config.Labels \"${BUILD_FINGERPRINT_LABEL}\"}}" 2>/dev/null || true
 }
 
@@ -355,19 +386,24 @@ ensure_image_current() {
     # 应用镜像保障（issue #70）：构建输入未变时复用本地镜像，跳过基础镜像探测与
     # 拉取（python 基础镜像只参与构建，运行的是 fnmusic-sources 镜像）；镜像缺失、
     # 旧镜像无指纹标签或构建输入变化时才探测基础镜像并重建。
-    local fingerprint stored manual_base
+    local fingerprint stored bridge_fingerprint bridge_stored manual_base
     manual_base="${BASE_IMAGE:-}"
     fingerprint="$(compute_build_fingerprint)" || {
         log_err "无法计算应用镜像构建指纹。"
         return 1
     }
+    bridge_fingerprint="$(compute_bridge_build_fingerprint)" || {
+        log_err "无法计算 music-bridge 镜像构建指纹。"
+        return 1
+    }
     stored="$(app_image_fingerprint)"
+    bridge_stored="$(bridge_image_fingerprint)"
     # 手动指定的 BASE_IMAGE 与 .env 缓存不同 = 构建输入变化：跳过复用走探测，
     # 让手动引用写入 .env 后重建（与旧版"安装必验证手动引用"的语义一致）
-    if [ "${stored}" = "${fingerprint}" ] \
+    if [ "${stored}" = "${fingerprint}" ] && [ "${bridge_stored}" = "${bridge_fingerprint}" ] \
        && { [ -z "${manual_base}" ] || [ "${manual_base}" = "$(env_value FNMUSIC_BASE_IMAGE)" ]; }; then
-        log_info "应用镜像构建输入未变化，复用 ${APP_IMAGE}（跳过基础镜像探测与拉取）。"
-        FNMUSIC_BUILD_FINGERPRINT="${fingerprint}" \
+        log_info "应用镜像构建输入未变化，复用 ${APP_IMAGE} 与 ${BRIDGE_IMAGE}（跳过基础镜像探测与拉取）。"
+        FNMUSIC_BUILD_FINGERPRINT="${fingerprint}" FNMUSIC_BRIDGE_BUILD_FINGERPRINT="${bridge_fingerprint}" \
             run_docker compose -f "${BASE_DIR}/docker-compose.yml" up -d --no-build --pull never || return 1
         return 0
     fi
@@ -385,10 +421,15 @@ ensure_image_current() {
         log_err "无法根据选定基础镜像计算应用镜像构建指纹。"
         return 1
     }
+    bridge_fingerprint="$(compute_bridge_build_fingerprint)" || {
+        log_err "无法计算 music-bridge 镜像构建指纹。"
+        return 1
+    }
     stored="$(app_image_fingerprint)"
-    if [ "${stored}" = "${fingerprint}" ]; then
-        log_info "基础镜像已就绪且应用镜像匹配最新构建输入，复用 ${APP_IMAGE}（不重建）。"
-        FNMUSIC_BUILD_FINGERPRINT="${fingerprint}" \
+    bridge_stored="$(bridge_image_fingerprint)"
+    if [ "${stored}" = "${fingerprint}" ] && [ "${bridge_stored}" = "${bridge_fingerprint}" ]; then
+        log_info "基础镜像已就绪且应用镜像匹配最新构建输入，复用 ${APP_IMAGE} 与 ${BRIDGE_IMAGE}（不重建）。"
+        FNMUSIC_BUILD_FINGERPRINT="${fingerprint}" FNMUSIC_BRIDGE_BUILD_FINGERPRINT="${bridge_fingerprint}" \
             run_docker compose -f "${BASE_DIR}/docker-compose.yml" up -d --no-build --pull never || return 1
         return 0
     fi
@@ -399,10 +440,11 @@ ensure_image_current() {
     log_info "真实进度可看安装日志：${FNMUSIC_DURABLE_LOG:-/var/log/apps/fnmusic-ext-install.log}。"
     # issue #24：非 tty 下构建进度条会被压成静默（fpk 安装看似"卡在 55%"），默认 plain
     export BUILDKIT_PROGRESS="${BUILDKIT_PROGRESS:-plain}"
-    FNMUSIC_BUILD_FINGERPRINT="${fingerprint}" \
+    FNMUSIC_BUILD_FINGERPRINT="${fingerprint}" FNMUSIC_BRIDGE_BUILD_FINGERPRINT="${bridge_fingerprint}" \
         run_docker compose -f "${BASE_DIR}/docker-compose.yml" up -d --build || return 1
     stored="$(app_image_fingerprint)"
-    if [ "${stored}" != "${fingerprint}" ]; then
+    bridge_stored="$(bridge_image_fingerprint)"
+    if [ "${stored}" != "${fingerprint}" ] || [ "${bridge_stored}" != "${bridge_fingerprint}" ]; then
         log_err "新应用镜像的构建指纹缺失或与预期不符。"
         return 1
     fi

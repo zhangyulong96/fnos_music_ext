@@ -81,7 +81,11 @@ check_lx_http() {
     return 0
 }
 
-check musicdl FNMUSIC_MUSICDL_ENABLED
+# 外部 Music 音源接管时入口跳过旧 musicdl，健康检查不能再按该开关要求它运行；
+# 桥服务由同一 Compose 项目里的 fnmusic-music-bridge 自行探活。
+if [ "$(env_flag FNMUSIC_MUSICDL_EXTERNAL)" != "true" ]; then
+    check musicdl FNMUSIC_MUSICDL_ENABLED
+fi
 check netease FNMUSIC_NETEASE_ENABLED
 # 网易云歌单常驻（issue #38）：musicbox 非当前音源但常驻开启时应常驻运行。
 # 只捕捉崩溃循环（FATAL/BACKOFF）；webui 对账的主动停止（如未登录回收）属

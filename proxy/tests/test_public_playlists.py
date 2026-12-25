@@ -155,7 +155,8 @@ def test_shared_selection_authorizes_authenticated_new_user(monkeypatch):
     guid = pubpl.playlist_guid(SELECTION[0])
     with TestClient(app) as client:
         rows = client.get("/music/api/v1/playlist/list").json()["data"]["list"]
-        assert guid in [row["guid"] for row in rows]
+        # 首页「精选公共歌单」入口已由本地热榜替代；已共享的公共歌单仍可直接访问。
+        assert guid not in [row["guid"] for row in rows]
         assert client.get(
             "/music/api/v1/playlist/detail", params={"guid": guid}
         ).json()["code"] == 0
@@ -307,14 +308,14 @@ def test_playlist_list_detail_tracks_and_readonly():
         resp = client.get("/music/api/v1/playlist/list")
         assert resp.status_code == 200
         rows = resp.json()["data"]["list"]
-        assert [row["guid"] for row in rows] == [pubpl.playlist_guid(SELECTION[0]), "official"]
-        assert rows[0]["name"] == "[网易] 热歌榜"
-        assert rows[0]["trackCount"] == 2
-        assert rows[0]["coverId"].startswith("track_")
+        assert [row["guid"] for row in rows] == ["official"]
 
         resp = client.get("/music/api/v1/playlist/detail", params={"guid": pubpl.playlist_guid(SELECTION[0])})
         assert resp.status_code == 200
-        assert resp.json()["data"]["name"] == "[网易] 热歌榜"
+        card = resp.json()["data"]
+        assert card["name"] == "[网易] 热歌榜"
+        assert card["trackCount"] == 2
+        assert card["coverId"].startswith("track_")
 
         resp = client.get("/music/api/v1/track/playlist-detail/list", params={
             "playlistGUID": pubpl.playlist_guid(SELECTION[0]), "size": -1,
@@ -374,13 +375,16 @@ def test_upstream_failure_does_not_block_official_list():
         assert resp.status_code == 200
         assert [row["guid"] for row in resp.json()["data"]["list"]] == ["official"]
         assert resp.json()["data"]["total"] == 1
-    assert handler.state["calls"] == 1
+    assert handler.state["calls"] == 0
 
 
 def test_disk_summary_and_tracks_survive_restart():
     _wire()
     with TestClient(app) as client:
         client.get("/music/api/v1/playlist/list")
+        assert client.get("/music/api/v1/playlist/detail", params={
+            "guid": pubpl.playlist_guid(SELECTION[0]),
+        }).json()["code"] == 0
         client.get("/music/api/v1/track/playlist-detail/list", params={
             "playlistGUID": pubpl.playlist_guid(SELECTION[0]), "size": -1,
         })

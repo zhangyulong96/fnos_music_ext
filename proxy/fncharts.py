@@ -16,15 +16,22 @@ from urllib.parse import quote
 
 import httpx
 
-import recommend as dailyrec
+try:
+    from . import recommend as dailyrec
+except ImportError:  # uvicorn --app-dir proxy
+    import recommend as dailyrec  # type: ignore
 
 GUID_PREFIX = "fnchart:"
 QQ_RANKS = ("https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg"
             "?format=json&g_tk=5381&platform=yqq&needNewCode=0")
 QQ_CHART = ("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg"
             "?topid={topid}&format=json&page=detail&type=top&song_begin=0"
-            "&song_num=30&g_tk=5381&platform=yqq&needNewCode=0")
+            "&song_num={limit}&g_tk=5381&platform=yqq&needNewCode=0")
 QQ_TOPID = 26  # 巅峰榜·热歌榜（保留兼容）
+try:
+    QQ_CHART_LIMIT = max(1, min(300, int(os.environ.get("FNMUSIC_QQ_CHART_LIMIT", "100"))))
+except (TypeError, ValueError):
+    QQ_CHART_LIMIT = 100
 QQ_TOPLISTS = [
     (26, "QQ 巅峰榜·热歌"),
     (27, "QQ 巅峰榜·新歌"),
@@ -77,6 +84,8 @@ _BRIDGE = os.environ.get("FNMUSIC_FNCHARTS_BRIDGE", "http://127.0.0.1:8769")
 _QQ_MATCHED_MAP: dict[str, list[dict]] = {}
 _QQ_MATCH_TS_MAP: dict[str, float] = {}
 _QQ_WORKER_MAP: dict[str, threading.Thread] = {}
+_QQ_COVER_MAP: dict[int, str] = {}
+_QQ_COUNT_MAP: dict[str, int] = {}
 _QQ_SEARCH_SLOTS = threading.Semaphore(24)
 _QQ_MATCHED: list[dict] = []  # 兼容旧引用
 _QQ_MATCH_TS = 0.0
@@ -99,6 +108,25 @@ def catalog() -> list[dict]:
         cid = "qq-hot" if topid == QQ_TOPID else f"qq-top:{topid}"
         out.append({"id": cid, "name": name, "desc": "QQ 音乐实时榜单", "topid": topid})
     return out
+
+
+def _qq_topid(cid: str) -> int:
+    return QQ_TOPID if cid == "qq-hot" else (
+        int(cid.split(":")[1]) if cid.startswith("qq-top:") else QQ_TOPID)
+
+
+def qq_cover_url(cid: str) -> str:
+    """QQ 榜单自身的歌单封面直链（榜单列表接口下发，随榜单缓存落盘）。"""
+    if cid != "qq-hot" and not cid.startswith("qq-top:"):
+        return ""
+    with _LOCK:
+        return _QQ_COVER_MAP.get(_qq_topid(cid), "")
+
+
+def qq_chart_count(cid: str) -> int:
+    """QQ 榜单本次实际拉到的条目数（未拉到时按配置上限展示）。"""
+    with _LOCK:
+        return int(_QQ_COUNT_MAP.get(cid) or QQ_CHART_LIMIT)
 
 
 def entry_from_guid(guid: str) -> dict | None:
@@ -293,12 +321,12 @@ def _qq_hot(topid: int = QQ_TOPID) -> tuple[list[dict], str]:
     headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://y.qq.com/"}
     default_name = QQ_TOPNAMES.get(topid, f"QQ 榜单 {topid}")
     try:
-        r = httpx.get(QQ_CHART.format(topid=topid), headers=headers, timeout=8)
+        r = httpx.get(QQ_CHART.format(topid=topid, limit=QQ_CHART_LIMIT), headers=headers, timeout=8)
         r.raise_for_status()
         doc = r.json()
         songs = doc.get("songlist") or ((doc.get("data") or {}).get("songlist")) or []
         out = []
-        for entry in songs[:30]:
+        for entry in songs[:QQ_CHART_LIMIT]:
             d = entry.get("data") or {}
             title = str(d.get("songname") or "").strip()
             if not title:
@@ -317,6 +345,12 @@ def _qq_hot(topid: int = QQ_TOPID) -> tuple[list[dict], str]:
             for t in ((rr.json().get("data") or {}).get("topList") or []):
                 if int(t.get("id") or 0) == topid:
                     name = str(t.get("topTitle") or name)
+                    pic = str(t.get("picUrl") or "").strip()
+                    if pic.startswith("//"):
+                        pic = "https:" + pic
+                    if pic.startswith(("http://", "https://")):
+                        with _LOCK:
+                            _QQ_COVER_MAP[topid] = pic
                     break
         except Exception:
             pass
@@ -358,13 +392,15 @@ def _qq_chart_load(cid: str) -> dict | None:
 
 
 def _qq_chart_store(cid: str, name: str, raw: list[dict], matched: list[dict]) -> None:
+    with _LOCK:
+        cover = _QQ_COVER_MAP.get(_qq_topid(cid), "")
     try:
         os.makedirs(QQ_CHARTS_DIR, exist_ok=True)
         path = _qq_chart_path(cid)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump({"ts": int(time.time()), "cid": cid, "name": name,
-                       "raw": raw, "matched": matched}, fh, ensure_ascii=False)
+                       "raw": raw, "matched": matched, "cover": cover}, fh, ensure_ascii=False)
         os.replace(tmp, path)
     except Exception:
         pass
@@ -433,7 +469,7 @@ def _qq_match_worker(raw: list[dict], name: str, cid: str,
 
 
 def _qq_resolved(cid: str = "qq-hot") -> tuple[list[dict], str]:
-    topid = QQ_TOPID if cid == "qq-hot" else (int(cid.split(":")[1]) if cid.startswith("qq-top:") else QQ_TOPID)
+    topid = _qq_topid(cid)
     default_name = QQ_TOPNAMES.get(topid, f"QQ 榜单 {topid}")
     now = time.time()
     with _LOCK:
@@ -453,8 +489,15 @@ def _qq_resolved(cid: str = "qq-hot") -> tuple[list[dict], str]:
         name = disk.get("name") or default_name
         d_matched = disk.get("matched") or []
         d_ts = float(disk.get("ts") or 0.0)
+        d_cover = str(disk.get("cover") or "")
+        with _LOCK:
+            if raw:
+                _QQ_COUNT_MAP[cid] = len(raw)
+            if d_cover:
+                _QQ_COVER_MAP[topid] = d_cover
         if d_matched:
-            if d_ts and now - d_ts < _QQ_TTL:
+            # 老版本缓存没有封面字段：即便曲目仍新也补拉一次榜单，给卡片补上封面
+            if d_ts and now - d_ts < _QQ_TTL and d_cover:
                 with _LOCK:
                     _QQ_MATCHED_MAP[cid] = d_matched
                     _QQ_MATCH_TS_MAP[cid] = d_ts
@@ -468,9 +511,20 @@ def _qq_resolved(cid: str = "qq-hot") -> tuple[list[dict], str]:
         raw, fetched_name = _qq_hot(topid)
         if fetched_name:
             name = fetched_name
+    elif not qq_cover_url(cid):
+        # 旧缓存没有封面：只补拉一次榜单元数据，失败时继续用已有曲目，不影响榜单可用性
+        try:
+            refreshed, fetched_name = _qq_hot(topid)
+        except Exception:
+            refreshed, fetched_name = [], ""
+        if refreshed:
+            raw = refreshed
+            if fetched_name:
+                name = fetched_name
     if not raw:
         return fallback, name
     with _LOCK:
+        _QQ_COUNT_MAP[cid] = len(raw)
         worker = _QQ_WORKER_MAP.get(cid)
         if worker is None or not worker.is_alive():
             _QQ_MATCHED_MAP[cid] = list(fallback)
@@ -551,13 +605,14 @@ def cards(user_guid: str, db_path: str, fake_guid_fn, enabled: list[str] | None 
             if c["id"] == "qq-hot" or str(c["id"]).startswith("qq-top:"):
                 _qq_resolved(c["id"])  # 确保后台匹配已启动
                 fake = fake_guid_fn(GUID_PREFIX + c["id"])
+                cover = ("track_" + fake) if qq_cover_url(c["id"]) else ""
                 out.append({
                     "guid": fake,
                     "name": c["name"],
-                    "coverId": "",
+                    "coverId": cover,
                     "createdAt": ts,
                     "updatedAt": ts,
-                    "trackCount": 30,
+                    "trackCount": qq_chart_count(c["id"]),
                     "isDaily": False,
                 })
                 continue

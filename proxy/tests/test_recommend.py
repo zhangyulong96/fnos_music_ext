@@ -95,7 +95,7 @@ def test_conf_log_redacts_secrets():
     assert _conf_log_value("musicdl_url", "http://127.0.0.1:8768") == "http://127.0.0.1:8768"
 
 
-def test_playlist_list_injects_fallback_when_llm_disabled(tmp_path, monkeypatch):
+def test_daily_detail_injects_fallback_when_llm_disabled(tmp_path, monkeypatch):
     monkeypatch.setenv("FNMUSIC_MUSIC_DB", str(tmp_path / "missing.db"))
 
     def musicdl_handler(request: httpx.Request) -> httpx.Response:
@@ -129,13 +129,19 @@ def test_playlist_list_injects_fallback_when_llm_disabled(tmp_path, monkeypatch)
         base_url="http://127.0.0.1:8770",
     )
     with TestClient(app) as client:
-        resp = client.get("/music/api/v1/playlist/list")
+        home = client.get("/music/api/v1/playlist/list").json()["data"]["list"]
+        assert "牛一" in [x.get("name") for x in home]
+        assert not any(dailyrec.is_recommend_playlist_guid(str(x.get("guid") or "")) for x in home)
+
+        today_guid = dailyrec.daily_playlist_guid(dailyrec.today_key(), "user-rec-1")
+        resp = client.get("/music/api/v1/playlist/detail", params={"guid": today_guid})
         assert resp.status_code == 200
-        names = [x.get("name") for x in resp.json()["data"]["list"]]
-        assert "牛一" in names
-        assert any("每日推荐" in str(n) for n in names)
-        first = resp.json()["data"]["list"][0]
+        body = resp.json()
+        assert body["code"] == 0
+        first = body["data"]
         assert first["isDaily"] is True
+        assert first["guid"] == today_guid
+        assert "每日推荐" in str(first["name"])
         assert dailyrec.is_daily_playlist_guid(first["guid"])
         assert dailyrec.today_key() in first["guid"]
 
@@ -196,9 +202,10 @@ def test_playlist_list_drops_yesterday_daily(tmp_path, monkeypatch):
         resp = client.get("/music/api/v1/playlist/list")
         names = [x.get("name") for x in resp.json()["data"]["list"]]
         guids = [x.get("guid") for x in resp.json()["data"]["list"]]
+        assert "牛一" in names
         assert yesterday not in guids
-        assert sum(1 for n in names if "每日推荐" in str(n)) == 1
-        assert dailyrec.today_key() in str(guids[0])
+        # 旧版 hot/daily 推荐卡不再进入首页；当日推荐通过直连详情按需构建。
+        assert not any(dailyrec.is_recommend_playlist_guid(str(g or "")) for g in guids)
 
 
 def test_playlist_list_injects_daily_when_enabled(monkeypatch, tmp_path):
@@ -254,13 +261,14 @@ def test_playlist_list_injects_daily_when_enabled(monkeypatch, tmp_path):
     app.state.llm_client = httpx.AsyncClient(transport=httpx.MockTransport(llm_handler), base_url="http://127.0.0.1:9")
 
     with TestClient(app) as client:
-        resp = client.get("/music/api/v1/playlist/list")
+        today_guid = dailyrec.daily_playlist_guid(dailyrec.today_key(), "user-rec-1")
+        resp = client.get("/music/api/v1/playlist/detail", params={"guid": today_guid})
         assert resp.status_code == 200
         body = resp.json()
         assert body["code"] == 0
-        assert body["data"]["total"] >= 2
-        first = body["data"]["list"][0]
+        first = body["data"]
         assert first["isDaily"] is True
+        assert first["guid"] == today_guid
         assert dailyrec.is_daily_playlist_guid(first["guid"])
         assert first["trackCount"] >= 1
 
@@ -1065,17 +1073,16 @@ async def test_daily_cover_skips_coverless_tracks(tmp_path, monkeypatch):
     assert payload["tracks"][1].get("cover_url")
 
 
-def test_playlist_list_injects_both_playlists_with_disguised_cover(tmp_path, monkeypatch):
-    """双开关开启：每日推荐与热门推荐两条歌单都注入，coverId 伪装为官方 track_+32hex。"""
+def test_playlist_list_drops_legacy_personal_recommendations_keeps_official(tmp_path, monkeypatch):
+    """新首页只挂自有榜单：旧每日/热门推荐卡不再注入，也不再为列表触发构建。"""
     monkeypatch.setenv("FNMUSIC_MUSIC_DB", str(tmp_path / "missing.db"))
     monkeypatch.setitem(CONF, "recommend_daily", True)
     monkeypatch.setitem(CONF, "recommend_hot", True)
 
+    mb_calls = []
+
     def mb_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/v1/recommend/songs":
-            return httpx.Response(200, json={"ok": True, "data": _mb_detail_rows(25, "网易日推"), "logged_in": True})
-        if request.url.path == "/api/v1/toplist":
-            return httpx.Response(200, json={"ok": True, "data": _mb_detail_rows(25, "热歌榜", sid_base=70000), "index": 3})
+        mb_calls.append(request.url.path)
         return httpx.Response(404, json={"ok": False})
 
     app.state.upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(_auth_user()), base_url="http://unix")
@@ -1090,18 +1097,10 @@ def test_playlist_list_injects_both_playlists_with_disguised_cover(tmp_path, mon
         assert resp.status_code == 200
         data = resp.json()["data"]
         recs = [it for it in data["list"] if dailyrec.is_recommend_playlist_guid(str(it.get("guid") or ""))]
-        assert len(recs) == 2
+        assert recs == []
+        assert mb_calls == []
         assert data["total"] == len(data["list"])
-        daily = next(it for it in recs if dailyrec.online_playlist_kind(str(it["guid"])) == "daily")
-        hot = next(it for it in recs if dailyrec.online_playlist_kind(str(it["guid"])) == "hot")
-        assert "每日推荐" in daily["name"]
-        assert hot["name"] == "热门推荐"
-        # coverId 伪装为官方形态（track_ + 32hex），且可反解回第一个有封面的歌
-        for rec in (daily, hot):
-            cover = str(rec["coverId"])
-            assert cover.startswith("track_") and len(cover) == 6 + 32
-            resolved = resolve_real_guid(cover)
-            assert resolved == rec["guid"]
+        assert "牛一" in [it.get("name") for it in data["list"]]
 
 
 @pytest.mark.anyio
@@ -1202,8 +1201,8 @@ def _switchable_auth(current: dict) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-def test_playlist_list_daily_isolated_between_users(tmp_path, monkeypatch):
-    """a) 两个真实 guid 用户各自注入各自的 daily（不同缓存不同歌单）。"""
+def test_daily_isolated_between_users(tmp_path, monkeypatch):
+    """a) 两个真实 guid 用户直连每日推荐时各自只读取自己的 daily 缓存。"""
     monkeypatch.setenv("FNMUSIC_MUSIC_DB", str(tmp_path / "missing.db"))
     monkeypatch.setitem(CONF, "recommend_daily", True)
     monkeypatch.setitem(CONF, "recommend_hot", False)
@@ -1214,18 +1213,20 @@ def test_playlist_list_daily_isolated_between_users(tmp_path, monkeypatch):
     current = {"guid": "user-a"}
     app.state.upstream_client = httpx.AsyncClient(transport=_switchable_auth(current), base_url="http://unix")
     with TestClient(app) as client:
-        resp_a = client.get("/music/api/v1/playlist/list").json()
-        recs_a = [it for it in resp_a["data"]["list"] if dailyrec.is_recommend_playlist_guid(str(it.get("guid") or ""))]
-        assert [it["guid"] for it in recs_a] == [guid_a]
-        assert recs_a[0]["trackCount"] == 2
+        resp_a = client.get("/music/api/v1/playlist/detail", params={"guid": guid_a}).json()
+        assert resp_a["code"] == 0
+        card_a = resp_a["data"]
+        assert card_a["guid"] == guid_a
+        assert card_a["trackCount"] == 2
 
         tracks_a = client.get("/music/api/v1/track/playlist-detail/list", params={"playlistGUID": guid_a, "page": 1, "size": 50}).json()
         assert {t["title"] for t in tracks_a["data"]["list"]} == {"甲歌1", "甲歌2"}
 
         current["guid"] = "user-b"
-        resp_b = client.get("/music/api/v1/playlist/list").json()
-        recs_b = [it for it in resp_b["data"]["list"] if dailyrec.is_recommend_playlist_guid(str(it.get("guid") or ""))]
-        assert [it["guid"] for it in recs_b] == [guid_b]
+        resp_b = client.get("/music/api/v1/playlist/detail", params={"guid": guid_b}).json()
+        assert resp_b["code"] == 0
+        assert resp_b["data"]["guid"] == guid_b
+        assert resp_b["data"]["trackCount"] == 2
 
         tracks_b = client.get("/music/api/v1/track/playlist-detail/list", params={"playlistGUID": guid_b, "page": 1, "size": 50}).json()
         assert {t["title"] for t in tracks_b["data"]["list"]} == {"乙歌1", "乙歌2"}
@@ -1239,8 +1240,8 @@ def test_playlist_list_daily_isolated_between_users(tmp_path, monkeypatch):
         assert client.get("/music/api/v1/static/cover", params={"coverId": guid_a}).status_code == 404
 
 
-def test_playlist_list_shared_user_skips_daily_keeps_hot(tmp_path, monkeypatch):
-    """b/c) 身份探测失败（shared）不注入个性化 daily；hot 为公共榜单允许注入。"""
+def test_playlist_list_shared_user_skips_legacy_recommend_cards(tmp_path, monkeypatch):
+    """shared 首页不挂旧 daily/hot 推荐卡；官方歌单照常透传。"""
     monkeypatch.setenv("FNMUSIC_MUSIC_DB", str(tmp_path / "missing.db"))
     monkeypatch.setitem(CONF, "recommend_daily", True)
     monkeypatch.setitem(CONF, "recommend_hot", True)
@@ -1253,10 +1254,7 @@ def test_playlist_list_shared_user_skips_daily_keeps_hot(tmp_path, monkeypatch):
         resp = client.get("/music/api/v1/playlist/list")
         assert resp.status_code == 200
         recs = [it for it in resp.json()["data"]["list"] if dailyrec.is_recommend_playlist_guid(str(it.get("guid") or ""))]
-        kinds = {dailyrec.online_playlist_kind(str(it["guid"])): it for it in recs}
-        assert "daily" not in kinds  # shared 跳过个性化 daily
-        assert kinds["hot"]["guid"] == hot_guid  # hot 公共榜单照常注入
-        assert kinds["hot"]["trackCount"] == 2
+        assert recs == []  # 个性化 daily 与旧公共 hot 均不再进入新首页
         names = [it.get("name") for it in resp.json()["data"]["list"]]
         assert "牛一" in names  # 官方歌单不受影响
 
@@ -1635,8 +1633,8 @@ async def test_daily_case3_all_users_llm(tmp_path, monkeypatch, order, concurren
     assert all(str(t["guid"]).startswith("online:") for t in second["tracks"])
 
 
-def test_playlist_serves_local_random_tracks_and_cover_passthrough(tmp_path, monkeypatch):
-    """本地随机歌单下发兼容：真实官方 guid 原样穿透（不做 online 伪装），
+def test_daily_detail_serves_local_random_tracks_and_cover_passthrough(tmp_path, monkeypatch):
+    """每日推荐直连下发本地随机歌单：真实官方 guid 原样穿透（不做 online 伪装），
     封面引用为官方 album_ 前缀形态；上游只认该形态（issue #138 现场），
     旧版本缓存裸写的封面资源 guid 在下发与取图两条路径都被归一且不回写。"""
     db = tmp_path / "music.db"
@@ -1680,10 +1678,12 @@ def test_playlist_serves_local_random_tracks_and_cover_passthrough(tmp_path, mon
         transport=httpx.MockTransport(lambda r: httpx.Response(404, json={"ok": False})), base_url="http://127.0.0.1:8770"
     )
     with TestClient(app) as client:
-        resp = client.get("/music/api/v1/playlist/list")
-        names = [x.get("name") for x in resp.json()["data"]["list"]]
-        assert any("每日推荐" in str(n) for n in names)
-        daily = resp.json()["data"]["list"][0]
+        today_guid = dailyrec.daily_playlist_guid(dailyrec.today_key(), "u1")
+        resp = client.get("/music/api/v1/playlist/detail", params={"guid": today_guid})
+        assert resp.json()["code"] == 0
+        daily = resp.json()["data"]
+        assert "每日推荐" in str(daily["name"])
+        assert daily["guid"] == today_guid
         assert daily["trackCount"] == dailyrec.PLAYLIST_SIZE
         assert resolve_real_guid(daily["coverId"]) == daily["guid"]
 
@@ -1785,9 +1785,9 @@ def test_invalidate_today_cache_all_users(tmp_path):
         assert sorted(os.listdir(folder)) == ["daily-20200101.json"]
 
 
-def test_playlist_list_serves_partial_checkpoint_progressively(tmp_path, monkeypatch):
-    """issue #23：构建任务尚未完成但已有 1 首 checkpoint 时，歌单列表立即以
-    当前进度上架（trackCount>=1），不再空等整链构建。"""
+def test_daily_detail_serves_partial_checkpoint_progressively(tmp_path, monkeypatch):
+    """issue #23：构建任务尚未完成但已有 1 首 checkpoint 时，每日推荐详情立即返回
+    当前进度（trackCount>=1），不再空等整链构建。"""
     monkeypatch.setitem(CONF, "netease_enabled", False)
     monkeypatch.setitem(CONF, "recommend_hot", False)
     monkeypatch.setenv("FNMUSIC_MUSIC_DB", str(tmp_path / "missing.db"))
@@ -1841,11 +1841,14 @@ def test_playlist_list_serves_partial_checkpoint_progressively(tmp_path, monkeyp
     ), base_url="http://127.0.0.1:9")
 
     with TestClient(app) as client:
+        today_guid = dailyrec.daily_playlist_guid(day, "user-rec-1")
         started = time.monotonic()
-        resp = client.get("/music/api/v1/playlist/list")
+        resp = client.get("/music/api/v1/playlist/detail", params={"guid": today_guid})
         elapsed = time.monotonic() - started
         body = resp.json()
-        first = body["data"]["list"][0]
+        assert body["code"] == 0
+        first = body["data"]
+        assert first["guid"] == today_guid
         assert first["isDaily"] is True
         assert first["trackCount"] >= 1
         # 未等完整构建（完整结束需 ~2.1s，peek 窗口 2s；命中 checkpoint 应明显更早）

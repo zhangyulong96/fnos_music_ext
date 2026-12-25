@@ -10,22 +10,24 @@
 
 ## 部署
 
-在飞牛 NAS 上：
+由仓库根目录的 `docker-compose.yml` 与 `fnmusic-sources` 统一管理，不再单独启动
+`music-bridge` 目录下的 Compose 项目。在 NAS 仓库目录执行：
 
 ```bash
-cd /vol1/@appcenter/fnmusic-ext/music-bridge
-docker compose up -d --build
+cd /vol1/@appcenter/fnmusic-ext/repo
+sudo docker compose up -d --build
 ```
 
-然后在 `/vol1/@appcenter/fnmusic-ext/repo/.env` 加/改：
+`install.sh` / `extend.sh` 会按仓库内的源码变化自动重建两个镜像；只需在 `.env` 配置：
 
 ```env
 FNMUSIC_MUSICDL_URL=http://127.0.0.1:8769
 ```
 
-重启代理：`systemctl restart fnmusic-ext`。
+改配置后重启代理：`systemctl restart fnmusic-ext`。
 
-容器只绑定 `127.0.0.1:8769`，加入 `repo_default` 网络，`restart: unless-stopped`。
+容器只绑定 `127.0.0.1:8769`，与 `fnmusic-sources` 共用 Compose 项目网络，
+`restart: unless-stopped`，缓存仍落在 `music-bridge/cache/`。
 
 ## 接口契约
 

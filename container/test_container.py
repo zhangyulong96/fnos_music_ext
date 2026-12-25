@@ -340,9 +340,10 @@ def test_entrypoint_musicbox_provider_not_duplicated_by_resident(entrypoint_env,
 
 # ---------------------------------------------------------------- compose / Dockerfile
 
-def test_compose_single_service_layout():
+def test_compose_two_container_layout():
+    """两个容器统一在一个 Compose 项目里：内置音源/WebUI + Music 快速音源桥。"""
     compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert list(compose["services"]) == ["fnmusic-sources"]
+    assert list(compose["services"]) == ["fnmusic-sources", "fnmusic-music-bridge"]
     svc = compose["services"]["fnmusic-sources"]
     assert svc["build"]["dockerfile"] == "container/Dockerfile"
     assert svc["image"] == "fnmusic-sources:latest"
@@ -360,6 +361,23 @@ def test_compose_single_service_layout():
     assert any(v.startswith(".:/repo") for v in svc["volumes"])
     assert svc["restart"] == "unless-stopped"
     assert svc["healthcheck"]["test"] == ["CMD", "/usr/local/bin/healthcheck.sh"]
+
+    bridge = compose["services"]["fnmusic-music-bridge"]
+    assert bridge["build"]["context"] == "./music-bridge"
+    assert bridge["build"]["dockerfile"] == "Dockerfile"
+    assert bridge["image"] == "fnmusic-music-bridge:latest"
+    assert bridge["container_name"] == "fnmusic-music-bridge"
+    assert bridge["ports"] == ["127.0.0.1:8769:8769"]
+    assert "./music-bridge/cache:/data" in bridge["volumes"]
+    assert ".:/repo:ro" in bridge["volumes"]
+    assert bridge["env_file"] == [".env"]
+    assert bridge["restart"] == "unless-stopped"
+    assert bridge["healthcheck"]["test"][:2] == ["CMD", "python3"]
+    assert "0.0.0.0:8769" not in raw
+    assert not (REPO_ROOT / "music-bridge/docker-compose.yml").exists()
+
+    dockerfile = (REPO_ROOT / "music-bridge/Dockerfile").read_text(encoding="utf-8")
+    assert "COPY music_source.py server.py track_dedup.py ./" in dockerfile
 
 
 def test_compose_build_args_mirror_passthrough():
@@ -576,6 +594,11 @@ def test_dockerfile_assembly():
     for module in ("managed_client.py", "source_runtime.py", "source_cpu.py",
                    "source_worker.cjs", "lx_vm_bridge.cjs"):
         assert f"lxmusic-service/{module}" in text
+    # WebUI 在容器内从 /srv/proxy 导入，fork 新增的 QQ 歌单解析模块必须随镜像分发；
+    # .dockerignore 顶层是 * 白名单，漏放行会在 COPY 时找不到文件。
+    assert "proxy/qq_playlist.py" in text
+    ignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
+    assert "!proxy/qq_playlist.py" in ignore
     assert "lxserver_compat" not in text
     assert "lxmusic-service/js/bridge.js" not in text
     assert text.count("HEALTHCHECK") >= 1

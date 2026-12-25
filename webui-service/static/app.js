@@ -538,21 +538,27 @@ function switchPage(page) {
   $$(".page").forEach((el) => el.classList.toggle("active", el.id === "page-" + page));
   $$("[data-page]").forEach((el) => el.classList.toggle("active", el.dataset.page === page));
 
-  const isStorageSub = page === "tee" || page === "dirs" || page === "exp-cleanup";
-  const isSearchSub = page === "search" || page === "llm";
+  const isStorageSub = page === "tee" || page === "dirs";
+  const isAdvancedSub = page === "llm" || page === "lx" || page === "search";
+  const isExperimentalSub = page === "exp-direct" || page === "exp-musicdl-search" || page === "exp-layout" || page === "exp-cleanup";
 
   const storageTitle = $("#nav-storage-title");
   if (storageTitle) storageTitle.classList.toggle("active", isStorageSub);
-  const searchTitle = $("#nav-search-title");
-  if (searchTitle) searchTitle.classList.toggle("active", isSearchSub);
+  const advancedTitle = $("#nav-advanced-title");
+  if (advancedTitle) advancedTitle.classList.toggle("active", isAdvancedSub);
+  const experimentalTitle = $("#nav-experimental-title");
+  if (experimentalTitle) experimentalTitle.classList.toggle("active", isExperimentalSub);
 
   const bottomStorage = $("#bottom-storage-trigger");
   if (bottomStorage) bottomStorage.classList.toggle("active", isStorageSub);
-  const bottomSearch = $("#bottom-search-trigger");
-  if (bottomSearch) bottomSearch.classList.toggle("active", isSearchSub);
+  const bottomAdvanced = $("#bottom-advanced-trigger");
+  if (bottomAdvanced) bottomAdvanced.classList.toggle("active", isAdvancedSub);
+  const bottomExperimental = $("#bottom-experimental-trigger");
+  if (bottomExperimental) bottomExperimental.classList.toggle("active", isExperimentalSub);
 
   if (isStorageSub) setNavGroupExpanded("storage", true, true);
-  if (isSearchSub) setNavGroupExpanded("search", true, true);
+  if (isAdvancedSub) setNavGroupExpanded("advanced", true, true);
+  if (isExperimentalSub) setNavGroupExpanded("experimental", true, true);
 
   closeBottomSubMenu(false);
 
@@ -566,7 +572,7 @@ function switchPage(page) {
 $$("[data-page]").forEach((btn) => btn.addEventListener("click", () => switchPage(btn.dataset.page)));
 
 // 一级菜单纯折叠：不跳页、不标脏、首访收起、记忆到 localStorage
-["storage", "search"].forEach((group) => {
+["storage", "advanced", "experimental"].forEach((group) => {
   const expanded = isNavGroupExpanded(group);
   setNavGroupExpanded(group, expanded, false);
   const titleBtn = $("#nav-" + group + "-title");
@@ -582,7 +588,8 @@ $$("[data-page]").forEach((btn) => btn.addEventListener("click", () => switchPag
 // 移动端底导航父项弹子菜单：外点、Escape、focus 返回
 [
   ["#bottom-storage-trigger", "#bottom-storage-menu"],
-  ["#bottom-search-trigger", "#bottom-search-menu"],
+  ["#bottom-advanced-trigger", "#bottom-advanced-menu"],
+  ["#bottom-experimental-trigger", "#bottom-experimental-menu"],
 ].forEach(([triggerSel, menuSel]) => {
   const trigger = $(triggerSel);
   const menu = $(menuSel);

@@ -1,7 +1,8 @@
-# fnmusic-ext v2.0.0：三音源 + WebUI 合并为单容器 fnmusic-sources（supervisor 按需加载）。
-# 音源三选一：FNMUSIC_MUSICDL_ENABLED / FNMUSIC_NETEASE_ENABLED / FNMUSIC_LX_ENABLED
-# 只写一个 true；entrypoint.sh 按 /repo/.env 只启动所选音源进程，未启用的不驻留内存。
-# 运行期切源在 WebUI（8774）内完成：写 .env + 同容器 supervisorctl stop/start，秒级生效。
+# fnmusic-ext：两个容器统一由本文件管理。
+# - fnmusic-sources：三音源 + WebUI（supervisor 按需加载，运行期在 WebUI 切源）。
+# - fnmusic-music-bridge：Music 项目的酷我/咪咕快速搜索与直链服务（8769）。
+# 容器内通过 FNMUSIC_MUSICDL_URL 接入桥；启用桥时 .env 的 FNMUSIC_MUSICDL_ENABLED=true，
+# entrypoint 不再启动内置 musicdl，两个容器共用默认项目网络。
 #
 # 基础镜像 / pip / apt 源可由根目录 .env 覆盖（FNMUSIC_BASE_IMAGE / FNMUSIC_PIP_INDEX /
 # FNMUSIC_APT_MIRROR / FNMUSIC_FFMPEG_MIRRORS），其中基础镜像由 ensure_base_image.sh 自动探测维护：
@@ -47,3 +48,25 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+  fnmusic-music-bridge:
+    build:
+      context: ./music-bridge
+      dockerfile: Dockerfile
+      labels:
+        - "io.fnmusic-ext.build-fingerprint=${FNMUSIC_BRIDGE_BUILD_FINGERPRINT:-}"
+    image: fnmusic-music-bridge:latest
+    container_name: fnmusic-music-bridge
+    # 桥需要读取 .env 里的 FNMUSIC_INTERNAL_TOKEN 等运行配置。
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8769:8769"  # 仅本机；由代理经 FNMUSIC_MUSICDL_URL 访问
+    volumes:
+      - ./music-bridge/cache:/data
+      - .:/repo:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8769/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

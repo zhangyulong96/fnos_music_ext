@@ -163,8 +163,9 @@ async def _cleanup_verification_runtime(
     temp_root: str | Path,
 ) -> None:
     try:
-        async with asyncio.timeout(_CLEANUP_TIMEOUT_S):
-            await manager.close()
+        # wait_for 独立管理清理任务：外层校验任务已被取消时，超时仍归为
+        # TimeoutError，便于日志区分“清理卡住”与普通取消。
+        await asyncio.wait_for(manager.close(), timeout=_CLEANUP_TIMEOUT_S)
     except (Exception, asyncio.CancelledError) as exc:
         logger.warning("verify_source runtime cleanup failed: %s", type(exc).__name__)
         if isinstance(exc, asyncio.CancelledError):

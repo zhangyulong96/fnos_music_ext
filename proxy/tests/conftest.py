@@ -40,10 +40,19 @@ def asgi_audio():
 @pytest.fixture(autouse=True)
 def _isolate_online_playback(monkeypatch, tmp_path):
     from proxy import app as pa
+    from proxy import fncharts
 
     monkeypatch.setattr(pa, "_ONLINE_PLAYBACK", OrderedDict())
-    # 在线曲目伪装 id 的落盘映射按用例隔离，别写进真实运行目录或跨用例污染
+    # 在线曲目伪装 id 的内存映射、加载标记和落盘路径都按用例隔离，
+    # 既别写进真实运行目录，也别把前一个用例生成的假 id 带进官方列表。
+    monkeypatch.setattr(pa, "_FAKE_GUID_REVERSE", {})
+    monkeypatch.setattr(pa, "_FAKE_GUID_LOADED", False)
+    monkeypatch.setattr(pa, "_FAKE_GUID_PERSIST_COUNT", 0)
     monkeypatch.setattr(pa, "_FAKE_GUID_REGISTRY_PATH", str(tmp_path / "fake_guid_registry.jsonl"))
+    # 个人 QQ 歌单和榜单缓存必须落在用例自己的目录；否则测试机上真实用户的
+    # 歌单文件会被 fncharts.cards 注入首页列表，断言官方列表的用例随之失败。
+    monkeypatch.setattr(fncharts, "QQPL_DIR", str(tmp_path / "qq_playlists"))
+    monkeypatch.setattr(fncharts, "QQ_CHARTS_DIR", str(tmp_path / "qq_charts"))
 
 
 @pytest.fixture(scope="session", autouse=True)

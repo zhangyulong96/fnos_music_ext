@@ -146,7 +146,7 @@ def test_official_failure_is_not_replaced():
     assert response.json()["code"] == 99999
 
 
-def test_search_show_source_false_hides_search_playlist_prefix_keeps_home_public(monkeypatch):
+def test_search_show_source_false_hides_search_playlist_prefix_keeps_subscribed_detail(monkeypatch):
     subscribed = [{"provider": "netease", "source": "netease", "kind": "playlist", "id": "sub-1"}]
     monkeypatch.setitem(CONF, "public_playlists_enabled", True)
     monkeypatch.setitem(CONF, "public_playlists_sync_all", False)
@@ -207,7 +207,8 @@ def test_search_show_source_false_hides_search_playlist_prefix_keeps_home_public
 
         home = client.get("/music/api/v1/playlist/list").json()
         home_names = [row["name"] for row in home["data"]["list"]]
-        assert "[网易] 首页订阅歌单" in home_names
+        assert "官方首页" in home_names
+        assert "[网易] 首页订阅歌单" not in home_names  # 首页公共歌单入口已由 fncharts 自有榜单替代
         sub_guid = pubpl.playlist_guid(subscribed[0])
         sub_detail = client.get("/music/api/v1/playlist/detail", params={"guid": sub_guid}).json()
         assert sub_detail["data"]["name"] == "[网易] 首页订阅歌单"

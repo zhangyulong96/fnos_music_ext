@@ -2093,7 +2093,10 @@ async def _save_lx_updates(request: Request, before: dict, updates: dict,
         })
     if no_active and not saved_inactive and not forced_off:
         return JSONResponse(status_code=400, content={"ok": False, "error": "请至少激活一个洛雪源"})
-    operation_deadline = _config_save_deadline.get() - min(5.0, CONFIG_SAVE_TIMEOUT * 0.15)
+    # 收尾还要做只读回查、配置落盘和响应序列化；小预算至少留 0.1 秒，
+    # 否则慢源刚超时就会被外层总超时打断，已经保留的确认项也返回 504。
+    reserve = max(0.1, min(5.0, CONFIG_SAVE_TIMEOUT * 0.15))
+    operation_deadline = _config_save_deadline.get() - reserve
     desired = {i["url"]: i for i in items}
     confirmed_targets = {i["url"]: _saved_source_target(sources, i) for i in items}
     jobs = []

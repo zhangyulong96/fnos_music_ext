@@ -209,6 +209,29 @@ if [ "${IMAGE_ASSET_MODE}" != "skip" ]; then
         fi
         IMAGE_ID="$(python3 -c "import json,pathlib; print(json.loads(pathlib.Path('${BUNDLE_DIR}/manifest.json').read_text(encoding='utf-8'))['image_id'])")"
         echo "[fpk] 镜像资产就绪: ${IMAGE_ID#sha256:} 归档 $(du -m "${ARCHIVE}" | cut -f1)MB"
+        echo "[fpk] 从最终 staging 构建 music-bridge 应用镜像归档 (linux/${IMAGE_ARCH})..."
+        DOCKER_BUILDKIT=1 docker build \
+            --platform "linux/${IMAGE_ARCH}" \
+            -f "${STAGE}/app/repo/music-bridge/Dockerfile" \
+            "${ASSET_BUILD_FLAGS[@]}" \
+            -t fnmusic-music-bridge:latest \
+            "${STAGE}/app/repo/music-bridge"
+        BRIDGE_DOCKERFILE_SHA="$(sha256sum "${STAGE}/app/repo/music-bridge/Dockerfile" | awk '{print $1}')"
+        BRIDGE_BUNDLE_DIR="${BUNDLE_DIR}/bridge"
+        mkdir -p "${BRIDGE_BUNDLE_DIR}"
+        BRIDGE_ARCHIVE="${BRIDGE_BUNDLE_DIR}/fnmusic-music-bridge-image.tar.xz"
+        if ! python3 "${REPO_ROOT}/packaging/fpk/image_archive.py" build \
+            --image fnmusic-music-bridge:latest --tag fnmusic-music-bridge:latest \
+            --arch "${IMAGE_ARCH}" --out "${BRIDGE_ARCHIVE}" \
+            --xz-level "${FPK_IMAGE_XZ_LEVEL:-6}" \
+            --manifest-out "${BRIDGE_BUNDLE_DIR}/manifest.json" \
+            --app-version "${VERSION}" --source-commit "${GIT_COMMIT}" \
+            --dockerfile-sha "${BRIDGE_DOCKERFILE_SHA}"; then
+            echo "ERROR: music-bridge 镜像归档重排/压缩失败（见上方 [image-archive] 输出）" >&2
+            exit 1
+        fi
+        BRIDGE_IMAGE_ID="$(python3 -c "import json,pathlib; print(json.loads(pathlib.Path('${BRIDGE_BUNDLE_DIR}/manifest.json').read_text(encoding='utf-8'))['image_id'])")"
+        echo "[fpk] music-bridge 镜像资产就绪: ${BRIDGE_IMAGE_ID#sha256:} 归档 $(du -m "${BRIDGE_ARCHIVE}" | cut -f1)MB"
         case "${IMAGE_ARCH}" in
             amd64) MANIFEST_PLATFORM="x86" ;;
             arm64) MANIFEST_PLATFORM="arm" ;;

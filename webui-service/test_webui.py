@@ -145,6 +145,12 @@ def lx_ready_mock(monkeypatch):
     monkeypatch.setattr(webui, "_lx_ensure_ready", ready)
 
 
+@pytest.fixture(autouse=True)
+def isolate_maintenance_channel(monkeypatch, tmp_path):
+    """默认没有宿主维护通道；避免测试机上真实 socket 改变端点契约或触发宿主操作。"""
+    monkeypatch.setattr(webui, "MAINTENANCE_SOCKET", str(tmp_path / "maintenance.sock.absent"))
+
+
 @pytest.fixture
 def env_file(tmp_path, monkeypatch):
     env = tmp_path / ".env"
@@ -2779,8 +2785,28 @@ def test_env_backup_failure_does_not_block_save(env_file, monkeypatch):
     assert webui.read_env()["FNMUSIC_RECOMMEND_HOT"] == "false"
 
 
-def test_fs_check_endpoint_placeholder(env_file):
-    """直连 8774（无宿主网关拦截）到达 WebUI：明确 501；且要求管理员。"""
+def test_fs_check_forwards_to_host(env_file, monkeypatch):
+    """已实现的目录校验经维护通道转发，保持请求体和桌面路径前缀。"""
+    calls = []
+
+    async def maintenance(method, path, body=None):
+        calls.append((method, path, body))
+        return {"ok": True, "writable": True}
+
+    monkeypatch.setattr(webui, "_try_maintenance_socket", maintenance)
+    before = env_file.read_bytes()
+    with authed_client() as client:
+        response = client.post(
+            "/app/fnmusic-ext/api/fs-check", json={"path": "/vol1/music"})
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "writable": True}
+    assert calls == [("POST", "/api/fs-check", {"path": "/vol1/music"})]
+    assert env_file.read_bytes() == before
+
+
+def test_fs_check_without_host_channel_requires_admin_and_returns_501(env_file, monkeypatch, tmp_path):
+    """维护通道不可用时明确 501，且无管理员权限时不得探测。"""
+    monkeypatch.setattr(webui, "MAINTENANCE_SOCKET", str(tmp_path / "absent.sock"))
     with authed_client() as client:
         r = client.post("/api/fs-check", json={"path": "/vol1/music"})
         assert r.status_code == 501
@@ -2794,8 +2820,9 @@ def test_fs_check_endpoint_placeholder(env_file):
     ("POST", "/api/maintenance/cleanup", {}),
     ("GET", "/api/maintenance/cleanup/job-1", None),
 ])
-def test_cleanup_endpoint_placeholder(env_file, method, path, payload):
-    """直连始终 501（不执行清理）；两个端点仍需管理员，兼容桌面路径前缀。"""
+def test_cleanup_without_host_channel_returns_501(env_file, monkeypatch, tmp_path, method, path, payload):
+    """无维护通道时清理与任务查询均回退 501；仍需管理员，兼容桌面路径前缀。"""
+    monkeypatch.setattr(webui, "MAINTENANCE_SOCKET", str(tmp_path / "absent.sock"))
     before = env_file.read_bytes()
     for prefix in ("", "/app/fnmusic-ext"):
         with authed_client() as client:
@@ -2806,6 +2833,20 @@ def test_cleanup_endpoint_placeholder(env_file, method, path, payload):
             denied = client.request(method, prefix + path, json=payload)
             assert denied.status_code == 403
     assert env_file.read_bytes() == before
+
+
+def test_cleanup_status_forwards_job_id(env_file, monkeypatch):
+    calls = []
+
+    async def maintenance(method, path, body=None):
+        calls.append((method, path, body))
+        return {"ok": True, "job": {"id": "job-1", "status": "done"}}
+
+    monkeypatch.setattr(webui, "_try_maintenance_socket", maintenance)
+    with authed_client() as client:
+        response = client.get("/app/fnmusic-ext/api/maintenance/cleanup/job-1")
+    assert response.status_code == 200
+    assert calls == [("GET", "/api/maintenance/cleanup/job-1", None)]
 
 
 @pytest.mark.parametrize("payload", [{}, {"confirm": False}, {"confirm": True}])
@@ -2841,7 +2882,10 @@ def test_playback_cache_clear_status_forwards_job_id(env_file, monkeypatch):
     ("POST", "/api/maintenance/playback-cache/clear", {"confirm": True}),
     ("GET", "/api/maintenance/playback-cache/clear/job-1", None),
 ])
-def test_playback_cache_clear_endpoint_placeholder(env_file, method, path, payload):
+def test_playback_cache_clear_without_host_channel_returns_501(
+        env_file, monkeypatch, tmp_path, method, path, payload):
+    """无维护通道时重放/查询均回退 501；不得自行改动配置或跳过管理员。"""
+    monkeypatch.setattr(webui, "MAINTENANCE_SOCKET", str(tmp_path / "absent.sock"))
     before = env_file.read_bytes()
     for prefix in ("", "/app/fnmusic-ext"):
         with authed_client() as client:
@@ -2860,8 +2904,34 @@ def test_playback_cache_clear_endpoint_placeholder(env_file, method, path, paylo
         "confirm_beta": True, "root": "/vol1/music", "layout": "flat"}),
     ("GET", "/api/maintenance/organize/job-1", None),
 ])
-def test_organize_endpoint_placeholder(env_file, method, path, payload):
-    """直连不接触宿主文件；整理同样必须经桌面管理员网关。"""
+def test_organize_endpoint_forwards_to_host(env_file, monkeypatch, method, path, payload):
+    """已实现的目录整理经维护通道转发方法、任务号和确认参数。"""
+    calls = []
+
+    async def maintenance(actual_method, actual_path, body=None):
+        calls.append((actual_method, actual_path, body))
+        return {"ok": True, "files": []}
+
+    monkeypatch.setattr(webui, "_try_maintenance_socket", maintenance)
+    before = env_file.read_bytes()
+    with authed_client() as client:
+        response = client.request(method, "/app/fnmusic-ext" + path, json=payload)
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "files": []}
+    assert calls == [(method, path, payload)]
+    assert env_file.read_bytes() == before
+
+
+@pytest.mark.parametrize("method,path,payload", [
+    ("GET", "/api/maintenance/organize", None),
+    ("POST", "/api/maintenance/organize", {
+        "confirm_beta": True, "root": "/vol1/music", "layout": "flat"}),
+    ("GET", "/api/maintenance/organize/job-1", None),
+])
+def test_organize_without_host_channel_returns_501(
+        env_file, monkeypatch, tmp_path, method, path, payload):
+    """无维护通道时整理与查询均回退 501；不接触宿主文件并保留管理员门禁。"""
+    monkeypatch.setattr(webui, "MAINTENANCE_SOCKET", str(tmp_path / "absent.sock"))
     before = env_file.read_bytes()
     with authed_client() as client:
         response = client.request(method, path, json=payload)

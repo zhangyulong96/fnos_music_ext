@@ -23,8 +23,9 @@ FINGERPRINT_LABEL = "io.fnmusic-ext.build-fingerprint"
 _COPY_RE = re.compile(r"^\s*COPY\s+(.+?)\s*$", re.MULTILINE | re.IGNORECASE)
 
 
-def compose_build_inputs(repo: Path, config: dict) -> tuple[Path, Path, dict]:
-    build = dict(config["services"]["fnmusic-sources"]["build"])
+def compose_build_inputs(repo: Path, config: dict,
+                         service: str = "fnmusic-sources") -> tuple[Path, Path, dict]:
+    build = dict(config["services"][service]["build"])
     raw_labels = build.get("labels") or {}
     labels = (dict(item.split("=", 1) for item in raw_labels)
               if isinstance(raw_labels, list) else dict(raw_labels))
@@ -164,9 +165,9 @@ def path_entries(repo: Path, path: Path,
     return entries
 
 
-def compute(repo: Path, config: dict) -> str:
+def compute(repo: Path, config: dict, service: str = "fnmusic-sources") -> str:
     repo = repo.resolve()
-    context_dir, dockerfile, build = compose_build_inputs(repo, config)
+    context_dir, dockerfile, build = compose_build_inputs(repo, config, service)
     ignorefile = Path(str(dockerfile) + ".dockerignore")
     if not ignorefile.is_file():
         ignorefile = context_dir / ".dockerignore"
@@ -187,10 +188,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--config", type=Path, help="resolved compose JSON (default: stdin)")
+    parser.add_argument("--service", default="fnmusic-sources",
+                        help="compose service whose build inputs are fingerprinted")
     args = parser.parse_args()
     try:
         config = json.loads(args.config.read_text() if args.config else sys.stdin.read())
-        print(compute(args.repo, config))
+        print(compute(args.repo, config, args.service))
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"ERROR: cannot compute build fingerprint: {error}", file=sys.stderr)
         return 1

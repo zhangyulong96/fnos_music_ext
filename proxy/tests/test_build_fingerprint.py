@@ -40,6 +40,13 @@ services:
         PIP_INDEX_URL: ${FNMUSIC_PIP_INDEX:-https://mirrors.tencent.com/pypi/simple/}
         APT_MIRROR: ${FNMUSIC_APT_MIRROR:-https://mirrors.tencent.com}
     image: fnmusic-sources:latest
+  fnmusic-music-bridge:
+    build:
+      context: ./music-bridge
+      dockerfile: Dockerfile
+      labels:
+        - "io.fnmusic-ext.build-fingerprint=${FNMUSIC_BRIDGE_BUILD_FINGERPRINT:-}"
+    image: fnmusic-music-bridge:latest
 """
 DOCKERFILE = """\
 ARG BASE_IMAGE=python:3.13-slim
@@ -56,6 +63,11 @@ DOCKERIGNORE = """\
 **/__pycache__/
 **/*.md
 **/test_*.py
+"""
+BRIDGE_DOCKERFILE = """\
+FROM python:3.13-alpine
+COPY requirements.txt ./
+COPY music_source.py server.py track_dedup.py ./
 """
 
 
@@ -87,11 +99,16 @@ def compute(repo):
     return bf.compute(repo, resolved_config(repo))
 
 
+def compute_bridge(repo):
+    return bf.compute(repo, resolved_config(repo), "fnmusic-music-bridge")
+
+
 def make_repo(path: Path) -> Path:
     (path / "container/lxserver-artifact").mkdir(parents=True)
     (path / "proxy").mkdir()
     (path / "musicdl-service").mkdir()
     (path / "webui-service/static").mkdir(parents=True)
+    (path / "music-bridge").mkdir()
     (path / "resolve_config.py").write_text(RESOLVER)
     (path / "docker-compose.yml").write_text(COMPOSE, encoding="utf-8")
     (path / "container/Dockerfile").write_text(DOCKERFILE, encoding="utf-8")
@@ -100,6 +117,11 @@ def make_repo(path: Path) -> Path:
     (path / "musicdl-service/requirements.txt").write_text("musicdl\n", encoding="utf-8")
     (path / "webui-service/static/app.js").write_text("console.log(1)\n", encoding="utf-8")
     (path / "container/lxserver-artifact/lxserver.zip").write_bytes(b"zip-bytes-v1")
+    (path / "music-bridge/Dockerfile").write_text(BRIDGE_DOCKERFILE, encoding="utf-8")
+    (path / "music-bridge/requirements.txt").write_text("PyYAML\n", encoding="utf-8")
+    (path / "music-bridge/music_source.py").write_text("SOURCE = 'v1'\n", encoding="utf-8")
+    (path / "music-bridge/server.py").write_text("print('bridge')\n", encoding="utf-8")
+    (path / "music-bridge/track_dedup.py").write_text("def merge(a, b): return a + b\n", encoding="utf-8")
     # shell 侧 compute_build_fingerprint 会执行 ${BASE_DIR}/proxy/build_fingerprint.py
     shutil.copy2(BASE / "proxy/build_fingerprint.py",
                  path / "proxy/build_fingerprint.py")
@@ -109,7 +131,8 @@ def make_repo(path: Path) -> Path:
 @pytest.fixture(autouse=True)
 def clean_build_env(monkeypatch):
     for key in ("FNMUSIC_BASE_IMAGE", "FNMUSIC_PIP_INDEX", "FNMUSIC_APT_MIRROR",
-                "FNMUSIC_FFMPEG_MIRRORS", "FNMUSIC_BUILD_FINGERPRINT"):
+                "FNMUSIC_FFMPEG_MIRRORS", "FNMUSIC_BUILD_FINGERPRINT",
+                "FNMUSIC_BRIDGE_BUILD_FINGERPRINT"):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -184,6 +207,37 @@ def test_fingerprint_immune_to_label_env_and_stable(tmp_path, monkeypatch):
     assert compute(repo) == compute(repo)
 
 
+def test_bridge_fingerprint_tracks_its_inputs_independently(tmp_path):
+    """桥镜像指纹只看桥构建上下文；改桥源码不会触发应用镜像重建（反之亦然）。"""
+    repo = make_repo(tmp_path / "repo")
+    source = compute(repo)
+    bridge = compute_bridge(repo)
+
+    (repo / "music-bridge/track_dedup.py").write_text("changed\n", encoding="utf-8")
+    assert compute_bridge(repo) != bridge
+    assert compute(repo) == source
+
+    bridge = compute_bridge(repo)
+    (repo / "music-bridge/Dockerfile").write_text(BRIDGE_DOCKERFILE + "# tweak\n", encoding="utf-8")
+    assert compute_bridge(repo) != bridge
+    assert compute(repo) == source
+
+    bridge = compute_bridge(repo)
+    (repo / "musicdl-service/app.py").write_text("changed\n", encoding="utf-8")
+    assert compute(repo) != source
+    assert compute_bridge(repo) == bridge
+
+
+def test_bridge_cli_service_argument(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    result = subprocess.run(
+        [sys.executable, str(BASE / "proxy/build_fingerprint.py"),
+         "--repo", str(repo), "--service", "fnmusic-music-bridge"],
+        input=json.dumps(resolved_config(repo)), capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == compute_bridge(repo)
+
+
 def test_copy_source_outside_repository_rejected(tmp_path):
     repo = make_repo(tmp_path / "repo")
     (repo / "container/Dockerfile").write_text(
@@ -212,7 +266,8 @@ def function(text: str, name: str) -> str:
 def common_functions() -> str:
     text = (BASE / "proxy/install_common.sh").read_text(encoding="utf-8")
     return "".join(function(text, name) for name in (
-        "compute_build_fingerprint", "app_image_fingerprint", "env_value",
+        "compute_build_fingerprint", "compute_bridge_build_fingerprint",
+        "app_image_fingerprint", "bridge_image_fingerprint", "env_value",
         "fnmusic_image_bundle_dir", "app_image_bundle_mode", "ensure_app_image",
         "ensure_image_current"))
 
@@ -221,11 +276,13 @@ STUB = """\
 set -uo pipefail
 BASE_DIR=__REPO__
 APP_IMAGE=fnmusic-sources:latest
+BRIDGE_IMAGE=fnmusic-music-bridge:latest
 BUILD_FINGERPRINT_LABEL=io.fnmusic-ext.build-fingerprint
 PROBE_LOG=__PROBE__
 DOCKER_LOG=__DOCKER__
 LABEL_FILE=__LABEL__
-export BASE_DIR PROBE_LOG DOCKER_LOG LABEL_FILE
+BRIDGE_LABEL_FILE=__BLABEL__
+export BASE_DIR PROBE_LOG DOCKER_LOG LABEL_FILE BRIDGE_LABEL_FILE
 log_info() { printf 'info %s\\n' "$*"; }
 log_warn() { printf 'warn %s\\n' "$*"; }
 log_err() { printf 'err %s\\n' "$*" >&2; }
@@ -233,8 +290,10 @@ run_docker() {
   printf 'run_docker %s\\n' "$*" >> "${DOCKER_LOG}"
   case "$1" in
     image)
-      [ -f "${LABEL_FILE}" ] || return 1
-      cat "${LABEL_FILE}"
+      local label_file="${LABEL_FILE}"
+      case "${3-}" in *music-bridge*) label_file="${BRIDGE_LABEL_FILE}" ;; esac
+      [ -f "${label_file}" ] || return 1
+      cat "${label_file}"
       return 0 ;;
     compose)
       if [ "${4-}" = config ]; then
@@ -243,8 +302,9 @@ run_docker() {
       fi
       if [ "${COMPOSE_RC:-0}" = 0 ] && [ "${SKIP_LABEL:-0}" = 0 ] && [ "${6-}" = --build ]; then
         printf '%s' "${FNMUSIC_BUILD_FINGERPRINT}" > "${LABEL_FILE}"
+        printf '%s' "${FNMUSIC_BRIDGE_BUILD_FINGERPRINT}" > "${BRIDGE_LABEL_FILE}"
       fi
-      printf 'compose-args base=%s fp=%s\\n' "${FNMUSIC_BASE_IMAGE-}" "${FNMUSIC_BUILD_FINGERPRINT-}" >> "${DOCKER_LOG}"
+      printf 'compose-args base=%s fp=%s bfp=%s\\n' "${FNMUSIC_BASE_IMAGE-}" "${FNMUSIC_BUILD_FINGERPRINT-}" "${FNMUSIC_BRIDGE_BUILD_FINGERPRINT-}" >> "${DOCKER_LOG}"
       return "${COMPOSE_RC:-0}" ;;
   esac
   return 0
@@ -270,11 +330,13 @@ def run_ensure(repo: Path, env_extra: dict | None = None):
     for path in (log, probe):
         path.unlink(missing_ok=True)
     script = (STUB.replace("__REPO__", str(repo)).replace("__PROBE__", str(probe))
-              .replace("__DOCKER__", str(log)).replace("__LABEL__", str(label)))
+              .replace("__DOCKER__", str(log)).replace("__LABEL__", str(label))
+              .replace("__BLABEL__", str(repo / "bridge-label.txt")))
     script += common_functions() + "\nensure_image_current\n"
     env = {k: v for k, v in os.environ.items()
            if k not in ("FNMUSIC_BASE_IMAGE", "FNMUSIC_PIP_INDEX", "FNMUSIC_APT_MIRROR",
-                        "FNMUSIC_FFMPEG_MIRRORS", "FNMUSIC_BUILD_FINGERPRINT", "BASE_IMAGE")}
+                        "FNMUSIC_FFMPEG_MIRRORS", "FNMUSIC_BUILD_FINGERPRINT",
+                        "FNMUSIC_BRIDGE_BUILD_FINGERPRINT", "BASE_IMAGE")}
     env.update({k: str(v) for k, v in (env_extra or {}).items()})
     result = subprocess.run([str(BASH), "-c", script], env=env,
                             capture_output=True, text=True)
@@ -287,6 +349,16 @@ def label_of(repo: Path) -> Path:
     return repo / "label.txt"
 
 
+def bridge_label_of(repo: Path) -> Path:
+    return repo / "bridge-label.txt"
+
+
+def seed_labels(repo: Path, source: str | None = None, bridge: str | None = None) -> None:
+    """为两个镜像准备本地指纹标签；省略参数 = 与当前构建输入匹配。"""
+    label_of(repo).write_text(compute(repo) if source is None else source, encoding="utf-8")
+    bridge_label_of(repo).write_text(compute_bridge(repo) if bridge is None else bridge, encoding="utf-8")
+
+
 def test_matching_fingerprint_reuses_image_without_probe(tmp_path):
     """issue #70 核心：指纹一致 → 不探测基础镜像（删除 python 镜像后也不拉回）。"""
     repo = make_repo(tmp_path / "repo")
@@ -294,7 +366,7 @@ def test_matching_fingerprint_reuses_image_without_probe(tmp_path):
     (repo / ".env").write_text(
         "FNMUSIC_BASE_IMAGE='docker.m.daocloud.io/library/python:3.13-slim'\n",
         encoding="utf-8")
-    label_of(repo).write_text(compute(repo), encoding="utf-8")
+    seed_labels(repo)
 
     result, docker_log, probe_log = run_ensure(repo)
 
@@ -305,7 +377,7 @@ def test_matching_fingerprint_reuses_image_without_probe(tmp_path):
         f"run_docker compose -f {repo}/docker-compose.yml up -d --no-build --pull never"]
     assert "--build" not in docker_log
     # 复用路径不传构建参数（--no-build 用不到），但指纹必须与镜像标签一致
-    assert f"fp={compute(repo)}" in docker_log
+    assert f"fp={compute(repo)} bfp={compute_bridge(repo)}" in docker_log
 
 
 @pytest.mark.parametrize("label_content", ["old-fingerprint", ""],
@@ -315,7 +387,7 @@ def test_stale_or_missing_label_probes_then_rebuilds(tmp_path, label_content):
     repo = make_repo(tmp_path / "repo")
     chosen = "docker.m.daocloud.io/library/python:3.13-slim"
     stub_probe(repo, chosen)
-    label_of(repo).write_text(label_content, encoding="utf-8")
+    seed_labels(repo, source=label_content, bridge=label_content)
 
     result, docker_log, probe_log = run_ensure(repo)
 
@@ -353,7 +425,7 @@ def test_manual_base_image_override_skips_reuse(tmp_path):
     cached = "docker.m.daocloud.io/library/python:3.13-slim"
     stub_probe(repo, "docker.1ms.run/library/python:3.13-slim")
     (repo / ".env").write_text(f"FNMUSIC_BASE_IMAGE='{cached}'\n", encoding="utf-8")
-    label_of(repo).write_text(compute(repo), encoding="utf-8")  # 与缓存一致也会被跳过
+    seed_labels(repo)  # 与缓存一致也会被跳过
 
     result, docker_log, probe_log = run_ensure(
         repo, {"BASE_IMAGE": "docker.1ms.run/library/python:3.13-slim"})
@@ -374,7 +446,8 @@ def test_probe_refresh_not_masked_by_stale_exported_base(tmp_path):
     env_file = repo / ".env"
     env_file.write_text(f"FNMUSIC_BASE_IMAGE='{fresh}'\n", encoding="utf-8")
     label_fp = compute(repo)
-    label_of(repo).write_text(label_fp, encoding="utf-8")
+    bridge_fp = compute_bridge(repo)
+    seed_labels(repo, source=label_fp, bridge=bridge_fp)
     env_file.write_text(f"FNMUSIC_BASE_IMAGE='{stale}'\n", encoding="utf-8")
 
     result, docker_log, probe_log = run_ensure(repo, {"FNMUSIC_BASE_IMAGE": stale})
@@ -385,7 +458,7 @@ def test_probe_refresh_not_masked_by_stale_exported_base(tmp_path):
     # 探测把 fresh 写入 .env 并重算指纹 → 命中镜像标签 → 复用而非重建
     assert compose_lines == [
         f"run_docker compose -f {repo}/docker-compose.yml up -d --no-build --pull never"]
-    assert f"compose-args base={fresh} fp={label_fp}" in docker_log
+    assert f"compose-args base={fresh} fp={label_fp} bfp={bridge_fp}" in docker_log
     assert "--build" not in docker_log
 
 
@@ -396,11 +469,13 @@ set -uo pipefail
 CONTAINER_NAME=fnmusic-sources
 BASE_DIR=__REPO__
 APP_IMAGE=fnmusic-sources:latest
+BRIDGE_IMAGE=fnmusic-music-bridge:latest
 BUILD_FINGERPRINT_LABEL=io.fnmusic-ext.build-fingerprint
 PROBE_LOG=__PROBE__
 DOCKER_LOG=__DOCKER__
 LABEL_FILE=__LABEL__
-export BASE_DIR PROBE_LOG DOCKER_LOG LABEL_FILE
+BRIDGE_LABEL_FILE=__BLABEL__
+export BASE_DIR PROBE_LOG DOCKER_LOG LABEL_FILE BRIDGE_LABEL_FILE
 ADOPT=0
 log_info() { printf 'info %s\\n' "$*"; }
 log_warn() { printf 'warn %s\\n' "$*"; }
@@ -410,8 +485,10 @@ run_docker() {
   case "$1" in
     container) return "${CONTAINER_EXISTS:-0}" ;;  # 0=存在 1=缺失
     image)
-      [ -f "${LABEL_FILE}" ] || return 1
-      cat "${LABEL_FILE}"
+      local label_file="${LABEL_FILE}"
+      case "${3-}" in *music-bridge*) label_file="${BRIDGE_LABEL_FILE}" ;; esac
+      [ -f "${label_file}" ] || return 1
+      cat "${label_file}"
       return 0 ;;
     inspect)
       case "$3" in
@@ -426,8 +503,9 @@ run_docker() {
       fi
       if [ "${COMPOSE_RC:-0}" = 0 ] && [ "${SKIP_LABEL:-0}" = 0 ] && [ "${6-}" = --build ]; then
         printf '%s' "${FNMUSIC_BUILD_FINGERPRINT}" > "${LABEL_FILE}"
+        printf '%s' "${FNMUSIC_BRIDGE_BUILD_FINGERPRINT}" > "${BRIDGE_LABEL_FILE}"
       fi
-      printf 'compose-args fp=%s\\n' "${FNMUSIC_BUILD_FINGERPRINT-}" >> "${DOCKER_LOG}"
+      printf 'compose-args fp=%s bfp=%s\\n' "${FNMUSIC_BUILD_FINGERPRINT-}" "${FNMUSIC_BRIDGE_BUILD_FINGERPRINT-}" >> "${DOCKER_LOG}"
       return "${COMPOSE_RC:-0}" ;;
     restart) return 0 ;;
   esac
@@ -455,11 +533,13 @@ def run_extend(repo: Path, env_extra: dict | None = None):
         path.unlink(missing_ok=True)
     script = (EXTEND_STUB.replace("__REPO__", str(repo))
               .replace("__PROBE__", str(probe)).replace("__DOCKER__", str(log))
-              .replace("__LABEL__", str(repo / "label.txt")))
+              .replace("__LABEL__", str(repo / "label.txt"))
+              .replace("__BLABEL__", str(repo / "bridge-label.txt")))
     script += extend_parts() + "\n"
     env = {k: v for k, v in os.environ.items()
            if k not in ("FNMUSIC_BASE_IMAGE", "FNMUSIC_PIP_INDEX", "FNMUSIC_APT_MIRROR",
-                        "FNMUSIC_FFMPEG_MIRRORS", "FNMUSIC_BUILD_FINGERPRINT", "BASE_IMAGE")}
+                        "FNMUSIC_FFMPEG_MIRRORS", "FNMUSIC_BUILD_FINGERPRINT",
+                        "FNMUSIC_BRIDGE_BUILD_FINGERPRINT", "BASE_IMAGE")}
     env.update({k: str(v) for k, v in (env_extra or {}).items()})
     result = subprocess.run([str(BASH), "-c", script], env=env,
                             capture_output=True, text=True)
@@ -474,7 +554,7 @@ def prepared_repo(tmp_path: Path) -> Path:
     (repo / ".env").write_text(
         "FNMUSIC_BASE_IMAGE='docker.m.daocloud.io/library/python:3.13-slim'\n"
         "FNMUSIC_MUSICDL_ENABLED=true\n", encoding="utf-8")
-    label_of(repo).write_text(compute(repo), encoding="utf-8")
+    seed_labels(repo)
     return repo
 
 
@@ -571,7 +651,7 @@ def test_nested_copy_symlinks_cannot_escape_context(tmp_path, directory):
 def test_build_success_requires_expected_label(tmp_path, label):
     repo = make_repo(tmp_path / "repo")
     stub_probe(repo, "python:3.13-slim")
-    label_of(repo).write_text(label)
+    seed_labels(repo, source=label, bridge=label)
     result, log, _ = run_ensure(repo, {"SKIP_LABEL": 1})
     assert result.returncode == 1
     assert "up -d --build" in log
@@ -603,14 +683,14 @@ exec /usr/bin/env -i PATH="$PATH" "$@"
     sudo.chmod(0o755)
     docker.write_text('''#!/bin/bash
 if [ "$1" = info ]; then exit 1; fi
-printf '%s|%s|%s|%s|%s|%s' "${FNMUSIC_BUILD_FINGERPRINT-unset}" "${FNMUSIC_BASE_IMAGE-unset}" "${FNMUSIC_PIP_INDEX-unset}" "${FNMUSIC_APT_MIRROR-unset}" "${FNMUSIC_FFMPEG_MIRRORS-unset}" "${UNRELATED-unset}"
+    printf '%s|%s|%s|%s|%s|%s|%s' "${FNMUSIC_BUILD_FINGERPRINT-unset}" "${FNMUSIC_BRIDGE_BUILD_FINGERPRINT-unset}" "${FNMUSIC_BASE_IMAGE-unset}" "${FNMUSIC_PIP_INDEX-unset}" "${FNMUSIC_APT_MIRROR-unset}" "${FNMUSIC_FFMPEG_MIRRORS-unset}" "${UNRELATED-unset}"
 ''')
     body = function((BASE / script).read_text(), "run_docker")
-    body += '\nFNMUSIC_BUILD_FINGERPRINT=internal FNMUSIC_BASE_IMAGE=mirror FNMUSIC_PIP_INDEX= FNMUSIC_APT_MIRROR=apt FNMUSIC_FFMPEG_MIRRORS="https://a.example/rel https://b.example/rel" run_docker compose config --format json\n'
+    body += '\nFNMUSIC_BUILD_FINGERPRINT=internal FNMUSIC_BRIDGE_BUILD_FINGERPRINT=bridge FNMUSIC_BASE_IMAGE=mirror FNMUSIC_PIP_INDEX= FNMUSIC_APT_MIRROR=apt FNMUSIC_FFMPEG_MIRRORS="https://a.example/rel https://b.example/rel" run_docker compose config --format json\n'
     result = subprocess.run([str(BASH), "-c", body], capture_output=True, text=True,
                             env={**os.environ, "PATH": str(bindir) + ":/usr/bin:/bin", "UNRELATED": "secret"})
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "internal|mirror||apt|https://a.example/rel https://b.example/rel|unset"
+    assert result.stdout == "internal|bridge|mirror||apt|https://a.example/rel https://b.example/rel|unset"
 
 
 @pytest.mark.parametrize("script", ["install.sh", "extend.sh"])

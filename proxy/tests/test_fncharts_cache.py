@@ -10,6 +10,8 @@ def _reset_maps():
         fncharts._QQ_MATCHED_MAP.clear()
         fncharts._QQ_MATCH_TS_MAP.clear()
         fncharts._QQ_WORKER_MAP.clear()
+        fncharts._QQ_COVER_MAP.clear()
+        fncharts._QQ_COUNT_MAP.clear()
         fncharts._CACHE.clear()
 
 
@@ -21,6 +23,7 @@ def _track(rank, title):
 def test_qq_chart_disk_cache_hit_without_network(tmp_path, monkeypatch):
     _reset_maps()
     monkeypatch.setattr(fncharts, "QQ_CHARTS_DIR", str(tmp_path / "qq_charts"))
+    fncharts._QQ_COVER_MAP[26] = "https://example.invalid/chart-cover.jpg"
     matched = [_track(1, "甲"), _track(2, "乙")]
     fncharts._qq_chart_store("qq-top:26", "热歌", [{"title": "甲"}], matched)
 
@@ -72,6 +75,26 @@ def test_qq_chart_worker_incremental_and_persist(tmp_path, monkeypatch):
     assert [t["chart_rank"] for t in doc["matched"]] == [1, 2, 3]
 
 
+def test_qq_chart_cards_expose_cover_and_full_count(tmp_path, monkeypatch):
+    _reset_maps()
+    monkeypatch.setattr(fncharts, "QQ_CHARTS_DIR", str(tmp_path / "qq_charts"))
+    monkeypatch.setattr(fncharts, "QQ_CHART_LIMIT", 100)
+    raw = [{"title": f"曲{i}", "artist": "歌手", "chart_rank": i} for i in range(1, 101)]
+
+    def fake_hot(topid):
+        fncharts._QQ_COVER_MAP[topid] = "http://y.gtimg.cn/music/photo_new/chart.jpg"
+        return raw, "热歌"
+
+    monkeypatch.setattr(fncharts, "_qq_hot", fake_hot)
+    monkeypatch.setattr(fncharts, "_qq_match_worker", lambda *args: None)
+    fake_guid = lambda real: ("f" * 32)
+    cards = fncharts.cards("u", "unused", fake_guid, enabled=["qq-hot"])
+    card = next(c for c in cards if c["name"].startswith("QQ 巅峰榜"))
+    assert card["coverId"] == "track_" + ("f" * 32)
+    assert card["trackCount"] == 100
+    assert fncharts.qq_cover_url("qq-hot") == "http://y.gtimg.cn/music/photo_new/chart.jpg"
+
+
 def test_qq_chart_stale_cache_kept_when_refresh_fails(tmp_path, monkeypatch):
     _reset_maps()
     monkeypatch.setattr(fncharts, "QQ_CHARTS_DIR", str(tmp_path / "qq_charts"))
@@ -92,3 +115,28 @@ def test_qq_chart_stale_cache_kept_when_refresh_fails(tmp_path, monkeypatch):
         time.sleep(0.02)
     tracks, _ = fncharts._qq_resolved("qq-top:72")
     assert [t["title"] for t in tracks] == ["旧榜"]
+
+
+def test_qq_chart_static_cover_routes_to_chart_pic(tmp_path, monkeypatch):
+    """榜单卡片封面请求必须走到 QQ 榜单封面链，不能落进官方资源 404 回退。"""
+    from fastapi import Response
+    from fastapi.testclient import TestClient
+    from proxy import app as proxy_app
+
+    _reset_maps()
+    monkeypatch.setattr(fncharts, "QQ_CHARTS_DIR", str(tmp_path / "qq_charts"))
+    fncharts._QQ_COVER_MAP[26] = "http://y.gtimg.cn/music/photo_new/chart.jpg"
+    seen: dict[str, str] = {}
+
+    async def fake_delivery(url, guid=""):
+        seen["url"], seen["guid"] = url, guid
+        return Response(content=b"chart-cover", media_type="image/jpeg")
+
+    monkeypatch.setattr(proxy_app, "_online_cover_delivery", fake_delivery)
+    fake = proxy_app.fake_official_guid("fnchart:qq-hot")
+    with TestClient(proxy_app.app) as client:
+        resp = client.get("/music/api/v1/static/cover", params={"id": "track_" + fake})
+    assert resp.status_code == 200
+    assert resp.content == b"chart-cover"
+    assert seen["url"] == "http://y.gtimg.cn/music/photo_new/chart.jpg"
+    assert seen["guid"] == "fnchart:qq-hot"

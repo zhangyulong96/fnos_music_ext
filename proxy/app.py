@@ -75,6 +75,7 @@ try:
     from .media_url import hostname_for_log, validate_media_url
     from . import nmplaylists as nmpl
     from . import publicplaylists as pubpl
+    from . import fncharts
     from . import playlistsearch
     from . import transcode as tc
     from . import playback_cache as pbc
@@ -8373,7 +8374,7 @@ def _upload_staged_file(src_path: str, dest: str, *, create_mode: int | None = N
         with open(src_path, "rb") as source, open(dest, "xb") as target:
             created = True
             shutil.copyfileobj(source, target)
-            if create_mode is not None:
+            if create_mode is not None and hasattr(os, "fchmod"):
                 os.fchmod(target.fileno(), create_mode)
         if os.path.getsize(dest) != size:
             logger.warning("staged: size mismatch after upload: %s", dest)
@@ -13998,6 +13999,14 @@ async def static_cover(request: Request, subpath: str = ""):
         cand = re.sub(r"_w\d+$", "", cand)
         if cand:
             guid = resolve_real_guid(cand)
+    fn_cover_entry = fncharts.entry_from_guid(guid)
+    if fn_cover_entry:
+        cover = fncharts.qq_cover_url(fn_cover_entry["id"])
+        if cover:
+            response = await _online_cover_delivery(cover, guid)
+            if response is not None:
+                return response
+        return _placeholder_cover_response(guid)
     playlist_kind = dailyrec.online_playlist_kind(guid)
     if playlist_kind:
         upstream_client = get_upstream_client(request.app)
@@ -15597,21 +15606,29 @@ async def playlist_detail(request: Request):
         is_authed, user_guid, auth_resp = await _probe_upstream_auth(request, get_upstream_client(request.app))
         if not is_authed:
             return auth_resp or JSONResponse(content={"code": -1, "msg": "unauthorized", "data": None}, status_code=401)
-        tracks, name = fncharts.tracks_for(fn_entry["id"], user_guid, str(CONF.get("music_db") or dailyrec.music_db_path()))
+        fn_id = fn_entry["id"]
+        tracks, name = fncharts.tracks_for(fn_id, user_guid, str(CONF.get("music_db") or dailyrec.music_db_path()))
         cover = ""
-        if tracks:
+        fn_fake = fake_official_guid(guid)
+        if fn_id == "qq-hot" or str(fn_id).startswith("qq-top:"):
+            cover = ("track_" + fn_fake) if fncharts.qq_cover_url(fn_id) else ""
+            track_count = fncharts.qq_chart_count(fn_id)
+        elif tracks:
             first = tracks[0]
-            if fn_entry["id"] == "local-top":
+            if fn_id == "local-top":
                 cover = str((first.get("album") or {}).get("coverId") or first.get("guid") or "")
             else:
                 cover = str(first.get("cover_url") or first.get("guid") or "")
                 if cover.startswith("online:"):
                     cover = fake_official_guid(cover)
+            track_count = len(tracks)
+        else:
+            track_count = 0
         ts = int(time.time())
         card = {
-            "guid": fake_official_guid(guid), "name": name, "coverId": cover,
+            "guid": fn_fake, "name": name, "coverId": cover,
             "createdAt": ts, "updatedAt": ts,
-            "trackCount": (len(tracks) if fn_entry["id"] != "qq-hot" else 30),
+            "trackCount": track_count,
             "isDaily": False,
         }
         return JSONResponse(content={"code": 0, "msg": "ok", "data": card})

@@ -344,8 +344,10 @@ def test_order_independent_of_other_recommendation_switches(client, monkeypatch)
     from proxy import app as proxy_app
 
     original = proxy_app._peek_daily_bundle
+    requested = []
 
     async def peek(request, user_guid, kind="daily"):
+        requested.append(kind)
         if kind == "liked":
             return await original(request, user_guid, kind)
         result = rec.empty_daily_bundle(user_guid, kind)
@@ -357,7 +359,10 @@ def test_order_independent_of_other_recommendation_switches(client, monkeypatch)
     monkeypatch.setitem(CONF, "recommend_hot", True)
     test_client, _ = client
     cards = test_client.get("/music/api/v1/playlist/list").json()["data"]["list"]
-    assert [rec.online_playlist_kind(card["guid"]) for card in cards[:3]] == ["daily", "liked", "hot"]
+    # 首页只保留 liked 个性化歌单；hot/daily 已由 fncharts 的自有榜单替代，
+    # 打开列表不得再触达旧推荐构建链。
+    assert rec.online_playlist_kind(cards[0]["guid"]) == "liked"
+    assert requested == ["liked"]
 
 
 def test_async_loader(library):

@@ -24,6 +24,7 @@ proxy/*
 !proxy/quality_policy.py
 !proxy/userstorage.py
 !proxy/playback_cache_policy.py
+!proxy/qq_playlist.py
 **/__pycache__/
 **/*.pyc
 **/.pytest_cache/

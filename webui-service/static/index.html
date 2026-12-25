@@ -45,16 +45,27 @@
           <div class="nav-group-subs" id="nav-storage-subs" hidden>
             <button class="nav-item nav-sub" data-page="tee" type="button"><span>边听边存</span></button>
             <button class="nav-item nav-sub" data-page="dirs" type="button"><span>目录设置</span></button>
-            <button class="nav-item nav-sub" data-page="exp-cleanup" type="button"><span>垃圾清理</span></button>
           </div>
         </div>
         <div class="nav-group">
-          <button class="nav-item nav-group-title" id="nav-search-title" type="button" aria-expanded="false" aria-controls="nav-search-subs">
-            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>搜索与推荐</span><span class="nav-arrow" aria-hidden="true">▾</span>
+          <button class="nav-item nav-group-title" id="nav-advanced-title" type="button" aria-expanded="false" aria-controls="nav-advanced-subs">
+            <svg class="icon" aria-hidden="true"><use href="#i-advanced"/></svg><span>高级</span><span class="nav-arrow" aria-hidden="true">▾</span>
           </button>
-          <div class="nav-group-subs" id="nav-search-subs" hidden>
+          <div class="nav-group-subs" id="nav-advanced-subs" hidden>
             <button class="nav-item nav-sub" data-page="search" type="button"><span>搜索设置</span></button>
-            <button class="nav-item nav-sub" data-page="llm" type="button"><span>AI 推荐</span></button>
+            <button class="nav-item nav-sub" data-page="lx" type="button"><span>洛雪播放策略</span></button>
+            <button class="nav-item nav-sub" data-page="llm" type="button"><span>大模型推荐</span></button>
+          </div>
+        </div>
+        <div class="nav-group">
+          <button class="nav-item nav-group-title" id="nav-experimental-title" type="button" aria-expanded="false" aria-controls="nav-experimental-subs">
+            <svg class="icon" aria-hidden="true"><use href="#i-experimental"/></svg><span>实验功能</span><span class="nav-arrow" aria-hidden="true">▾</span>
+          </button>
+          <div class="nav-group-subs" id="nav-experimental-subs" hidden>
+            <button class="nav-item nav-sub" data-page="exp-direct" type="button"><span>播放直连</span></button>
+            <button class="nav-item nav-sub" data-page="exp-musicdl-search" type="button"><span>musicdl 搜索</span></button>
+            <button class="nav-item nav-sub" data-page="exp-layout" type="button"><span>目录归类与整理</span></button>
+            <button class="nav-item nav-sub" data-page="exp-cleanup" type="button"><span>垃圾清理</span></button>
           </div>
         </div>
         <div class="nav-section">系统</div>
@@ -765,16 +776,27 @@
       <div class="bottom-sub-menu" id="bottom-storage-menu" role="menu" hidden>
         <button class="bottom-sub-item" data-page="tee" role="menuitem" type="button">边听边存</button>
         <button class="bottom-sub-item" data-page="dirs" role="menuitem" type="button">目录设置</button>
-        <button class="bottom-sub-item" data-page="exp-cleanup" role="menuitem" type="button">垃圾清理</button>
       </div>
     </div>
     <div class="bottom-nav-group">
-      <button class="nav-item bottom-nav-trigger" id="bottom-search-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="bottom-search-menu">
-        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>搜索</span>
+      <button class="nav-item bottom-nav-trigger" id="bottom-advanced-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="bottom-advanced-menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-advanced"/></svg><span>高级</span>
       </button>
-      <div class="bottom-sub-menu" id="bottom-search-menu" role="menu" hidden>
+      <div class="bottom-sub-menu" id="bottom-advanced-menu" role="menu" hidden>
         <button class="bottom-sub-item" data-page="search" role="menuitem" type="button">搜索设置</button>
-        <button class="bottom-sub-item" data-page="llm" role="menuitem" type="button">AI 推荐</button>
+        <button class="bottom-sub-item" data-page="lx" role="menuitem" type="button">洛雪播放策略</button>
+        <button class="bottom-sub-item" data-page="llm" role="menuitem" type="button">大模型推荐</button>
+      </div>
+    </div>
+    <div class="bottom-nav-group">
+      <button class="nav-item bottom-nav-trigger" id="bottom-experimental-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="bottom-experimental-menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-experimental"/></svg><span>实验功能</span>
+      </button>
+      <div class="bottom-sub-menu" id="bottom-experimental-menu" role="menu" hidden>
+        <button class="bottom-sub-item" data-page="exp-direct" role="menuitem" type="button">播放直连</button>
+        <button class="bottom-sub-item" data-page="exp-musicdl-search" role="menuitem" type="button">musicdl 搜索</button>
+        <button class="bottom-sub-item" data-page="exp-layout" role="menuitem" type="button">目录归类与整理</button>
+        <button class="bottom-sub-item" data-page="exp-cleanup" role="menuitem" type="button">垃圾清理</button>
       </div>
     </div>
     <button class="nav-item" data-page="settings" type="button"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>设置</span></button>

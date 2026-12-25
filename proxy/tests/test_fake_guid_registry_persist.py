@@ -30,7 +30,7 @@ def test_fake_guid_survives_restart_without_snapshot(monkeypatch, tmp_path):
 
     # 模拟代理进程重启：内存映射全空，且没有任何可热身快照
     _reset_in_memory_registry(monkeypatch)
-    monkeypatch.setattr(pa, "_iter_registry_jsons", lambda: iter(()))
+    monkeypatch.setattr(pa, "_iter_registry_jsons", lambda *_args, **_kwargs: iter(()))
     pa.ensure_registry_warm()
 
     assert pa.resolve_real_guid(fake) == real
