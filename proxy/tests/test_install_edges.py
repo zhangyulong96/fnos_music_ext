@@ -97,7 +97,11 @@ run_docker() {
         return 7
     fi
 }
-''' + function(install, "install_sources_container") + '\ninstall_sources_container\n'
+''' + (function(install, "read_dotenv_value")
+       + function(install, "musicdl_external_bridge_enabled")
+       + function(install, "musicdl_health_url")
+       + function(install, "install_sources_container")
+       + '\ninstall_sources_container\n')
     calls = tmp_path / "calls"
     durable = tmp_path / "persistent-install.log"
     result = run_bash(script, env={**os.environ, "FAILURE": failure,
@@ -112,6 +116,66 @@ run_docker() {
         assert ("镜像保障失败" if failure == "ensure" else "容器启动失败") in result.stderr
         assert str(durable) in result.stderr
         assert "apt/pip" not in result.stderr
+
+
+@pytest.mark.parametrize("external, expected", [
+    ("false", "http://127.0.0.1:8768/healthz"),
+    ("true", "http://127.0.0.1:8769/healthz"),
+])
+def test_container_waits_for_external_bridge_when_enabled(tmp_path, external, expected):
+    """存量外部桥接管在线搜索时旧 musicdl/8768 不会启动，安装必须等待
+    .env 里的外部桥地址（FNMUSIC_MUSICDL_URL）；普通安装仍等待内置 8768。"""
+    install = (BASE / "install.sh").read_text(encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "FNMUSIC_MUSICDL_ENABLED=true\n"
+        "FNMUSIC_MUSICDL_URL='http://127.0.0.1:8769'\n"
+        f"FNMUSIC_MUSICDL_EXTERNAL='{external}'\n",
+        encoding="utf-8",
+    )
+    calls = tmp_path / "calls"
+    script = r'''
+set -euo pipefail
+BASE_DIR=__BASE__
+ENV_PATH=__ENV__
+CONTAINER_NAME=fnmusic-sources
+ENABLE_MUSICBOX=0
+ENABLE_MUSICDL=1
+ENABLE_LX=0
+WEBUI_FLAG=false
+log_info() { printf '[INFO] %s\n' "$*"; }
+log_err() { printf '[ERROR] %s\n' "$*" >&2; }
+cleanup_legacy_sources() { :; }
+remove_conflicting_native_unit() { return 0; }
+reclaim_container() { return 0; }
+stage_begin() { :; }
+stage_end() { :; }
+ensure_app_image() { :; }
+env_newer_than_container() { return 1; }
+run_docker() { printf 'docker %s\n' "$*" >> "$CALLS"; }
+diagnose_sources_container() { :; }
+wait_http() { printf 'wait %s %s %s\n' "$1" "$2" "$3" >> "$CALLS"; }
+curl() {
+    printf 'curl %s\n' "${@: -1}" >> "$CALLS"
+    return 0
+}
+__HELPERS__
+sources_quick_ready
+install_sources_container
+'''.replace("__BASE__", str(tmp_path)).replace("__ENV__", str(env_file)).replace(
+        "__HELPERS__",
+        function(install, "read_dotenv_value")
+        + function(install, "musicdl_external_bridge_enabled")
+        + function(install, "musicdl_health_url")
+        + function(install, "sources_quick_ready")
+        + function(install, "install_sources_container"),
+    )
+    result = run_bash(script, env={**os.environ, "CALLS": str(calls)})
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text().splitlines() == [
+        f"curl {expected}",
+        f"wait {expected} 90 2",
+    ], result.stdout + result.stderr
 
 
 # ------------------------------------------------------ private shared logs ---
@@ -1047,4 +1111,3 @@ log_err() { printf '[ERROR] %s\n' "$*" >&2; }
     assert "FNMUSIC_LX_ENABLED='true'" in (base_dir / ".env").read_text(encoding="utf-8")
     assert (base_dir / "sources-data" / "test.txt").read_text(encoding="utf-8") == "hello"
     assert not (base_dir / "README.txt").exists()
-

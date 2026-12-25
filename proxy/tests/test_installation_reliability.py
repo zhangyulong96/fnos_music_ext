@@ -742,7 +742,10 @@ def test_install_aligns_container_process_set_before_healthz(tmp_path):
     容器比 .env 新（全新安装）时不重启，保持快速路径。"""
     install = (BASE/'install.sh').read_text(encoding='utf-8')
     common = (BASE/'proxy'/'install_common.sh').read_text(encoding='utf-8')
-    funcs = (function(install, 'sources_quick_ready')
+    funcs = (function(install, 'read_dotenv_value')
+             + function(install, 'musicdl_external_bridge_enabled')
+             + function(install, 'musicdl_health_url')
+             + function(install, 'sources_quick_ready')
              + function(common, 'env_newer_than_container'))
     start = install.index('if env_newer_than_container && ! sources_quick_ready; then')
     end = install.index('\n    fi', start) + len('\n    fi')

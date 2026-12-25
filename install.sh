@@ -1608,12 +1608,34 @@ cleanup_legacy_sources() {
     done
 }
 
+# 存量部署勾选了外部 Music 桥（FNMUSIC_MUSICDL_EXTERNAL=true）时，旧 musicdl
+# 进程会被 entrypoint/healthcheck 跳过；此时在线搜索由 8769 的桥接管，8768 没有监听。
+musicdl_external_bridge_enabled() {
+    local flag
+    flag="$(read_dotenv_value "${ENV_PATH:-${BASE_DIR:-}/.env}" FNMUSIC_MUSICDL_EXTERNAL)"
+    case "${flag}" in
+        true|TRUE|True|1|yes|YES|Yes|on|ON|On) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+musicdl_health_url() {
+    local base=""
+    if musicdl_external_bridge_enabled; then
+        base="$(read_dotenv_value "${ENV_PATH:-${BASE_DIR:-}/.env}" FNMUSIC_MUSICDL_URL)"
+        [ -n "${base}" ] || base="http://127.0.0.1:8769"
+    else
+        base="http://127.0.0.1:8768"
+    fi
+    printf '%s/healthz' "${base%/}"
+}
+
 # 所选音源/WebUI 的 healthz 是否已全部就绪（单次探测不重试：仅用于判断是否需要
 # 重启容器对齐进程集，真正的就绪等待交给随后的 wait_http）。
 sources_quick_ready() {
     local url urls=""
     [ "${ENABLE_MUSICBOX}" -eq 1 ] && urls="${urls} http://127.0.0.1:8770/healthz"
-    [ "${ENABLE_MUSICDL}" -eq 1 ] && urls="${urls} http://127.0.0.1:8768/healthz"
+    [ "${ENABLE_MUSICDL}" -eq 1 ] && urls="${urls} $(musicdl_health_url)"
     [ "${ENABLE_LX}" -eq 1 ] && urls="${urls} http://127.0.0.1:8772/healthz"
     [ "${WEBUI_FLAG}" = "true" ] && urls="${urls} http://127.0.0.1:8774/healthz"
     # shellcheck disable=SC2086
@@ -1650,7 +1672,7 @@ install_sources_container() {
         run_docker restart "${CONTAINER_NAME}" || return 1
     fi
     # 按所选音源等待 healthz（entrypoint 只拉起所选程序，其余端口无人监听是预期行为）
-    local waited=0
+    local waited=0 musicdl_url musicdl_label
     if [ "${ENABLE_MUSICBOX}" -eq 1 ]; then
         waited=1
         if wait_http "http://127.0.0.1:8770/healthz" 60 2; then
@@ -1663,10 +1685,13 @@ install_sources_container() {
     fi
     if [ "${ENABLE_MUSICDL}" -eq 1 ]; then
         waited=1
-        if wait_http "http://127.0.0.1:8768/healthz" 90 2; then
-            log_info "musicdl 已就绪 http://127.0.0.1:8768/healthz"
+        musicdl_url="$(musicdl_health_url)"
+        musicdl_label="musicdl"
+        if musicdl_external_bridge_enabled; then musicdl_label="Music 桥"; fi
+        if wait_http "${musicdl_url}" 90 2; then
+            log_info "${musicdl_label} 已就绪 ${musicdl_url}"
         else
-            log_err "等待 musicdl healthz 超时"
+            log_err "等待 ${musicdl_label} healthz 超时"
             diagnose_sources_container "${CONTAINER_NAME}"
             return 1
         fi
@@ -1816,7 +1841,7 @@ install_sources_native() {
         sudo systemctl restart "${NATIVE_UNIT_NAME}.service" || return 1
     fi
     # 按所选音源等待 healthz（entrypoint 只拉起所选程序，其余端口无人监听是预期行为）
-    local waited=0
+    local waited=0 musicdl_url musicdl_label
     if [ "${ENABLE_MUSICBOX}" -eq 1 ]; then
         waited=1
         if wait_http "http://127.0.0.1:8770/healthz" 60 2; then
@@ -1829,10 +1854,13 @@ install_sources_native() {
     fi
     if [ "${ENABLE_MUSICDL}" -eq 1 ]; then
         waited=1
-        if wait_http "http://127.0.0.1:8768/healthz" 90 2; then
-            log_info "musicdl 已就绪 http://127.0.0.1:8768/healthz"
+        musicdl_url="$(musicdl_health_url)"
+        musicdl_label="musicdl"
+        if musicdl_external_bridge_enabled; then musicdl_label="Music 桥"; fi
+        if wait_http "${musicdl_url}" 90 2; then
+            log_info "${musicdl_label} 已就绪 ${musicdl_url}"
         else
-            log_err "等待 musicdl healthz 超时"
+            log_err "等待 ${musicdl_label} healthz 超时"
             diagnose_native
             return 1
         fi
@@ -1998,7 +2026,7 @@ log_info "已启用音源（${MODE_LABEL}）:${SELECTED}"
 log_install "done version=${FNMUSIC_VERSION} deploy=${DEPLOY_MODE} sources=${SELECTED} webui=${WEBUI_FLAG}"
 log_info "------------------------------------------------------------"
 [ "${ENABLE_MUSICBOX}" -eq 1 ] && log_info "  • netease   [8770] 网易云音源     http://127.0.0.1:8770/healthz"
-[ "${ENABLE_MUSICDL}" -eq 1 ] && log_info "  • musicdl   [8768] 聚合音源${MDL_SUMMARY:+ 平台${MDL_SUMMARY}}   http://127.0.0.1:8768/healthz"
+[ "${ENABLE_MUSICDL}" -eq 1 ] && log_info "  • musicdl   [8768] 聚合音源${MDL_SUMMARY:+ 平台${MDL_SUMMARY}}   $(musicdl_health_url)"
 [ "${ENABLE_LX}" -eq 1 ] && log_info "  • lxmusic   [8772] 洛雪自定义源${LX_SUMMARY:+ 平台${LX_SUMMARY}}   http://127.0.0.1:8772/healthz"
 if [ "${WEBUI_FLAG}" = "true" ]; then
     log_info "  • WebUI     [8774] 管理界面      飞牛桌面「fnMusic 扩展管理」（仅管理员）"
