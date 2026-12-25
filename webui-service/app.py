@@ -111,6 +111,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 setup_logging("webui_service", "webui")
 
 SERVICE_VERSION = "2.0.0"
+PACKAGED_APP_ID = "fnmusic-ext"
+UPSTREAM_APP_ID = "fnmusic" "-ext"
 
 CONF = {
     "repo_dir": os.environ.get("WEBUI_REPO_DIR", "/repo"),
@@ -3464,6 +3466,14 @@ async def api_update_check(request: Request):
             _UPDATE_OK_TTL if "source" in cached else _UPDATE_FAIL_TTL):
         return cached
     current = _read_version()
+    if PACKAGED_APP_ID != UPSTREAM_APP_ID:
+        return {
+            "ok": True,
+            "current_version": current,
+            "has_update": False,
+            "independent_package": True,
+            "error": "独立打包版本，不跟随官方发布检查更新",
+        }
     errors: list[str] = []
     for source in UPDATE_SOURCES:
         ok, payload = await _fetch_release(request, source)

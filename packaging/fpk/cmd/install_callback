@@ -27,6 +27,13 @@ if [ -f "${FNMUSIC_UNIT_FILE}" ]; then
     fi
 fi
 
+# 1.5 独立应用包：官方原版与独立版使用不同 app id/unit/socket，首次安装时停旧服务并迁移数据。
+if [ "${FNMUSIC_APP_ID}" != "${FNMUSIC_UPSTREAM_APP_ID}" ]; then
+    if ! fnmusic_import_legacy_data; then
+        fnmusic_fail "旧版数据迁移失败，请检查 ${FNMUSIC_DURABLE_LOG}"
+    fi
+fi
+
 # 2. 存量手动/老目录部署数据平滑继承（.env/登录凭据/收藏/历史）
 DEPLOYMENT_FILE="${FNMUSIC_DEPLOYMENT_FILE:-/var/lib/fnmusic-ext/deployment}"
 if [ -f "${DEPLOYMENT_FILE}" ]; then

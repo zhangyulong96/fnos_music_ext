@@ -3,6 +3,9 @@
 # The sourcing script must set SELF_DIR to its own directory first.
 
 FNMUSIC_APP_ROOT="$(cd "${SELF_DIR}/.." && pwd)"
+FNMUSIC_APP_ID="fnmusic-ext"
+# 运行时拼接，独立打包改名时不会替换这个原版标识。
+FNMUSIC_UPSTREAM_APP_ID="$(printf '%s%s' 'fnmusic' '-ext')"
 # cmd/ lives at /var/apps/fnmusic-ext/cmd; the repo payload lands at target/repo
 # (TRIM_APPDEST may point at either root depending on fnOS version).
 FNMUSIC_REPO_DIR=""
@@ -203,18 +206,100 @@ fnmusic_data_items() {
     # User data living inside the repo dir (relative paths, existing ones only).
     # 在仓库目录内展开通配：调用方 cwd 若也有 .env.bak*，tar -C repo ${ITEMS}
     # 会按 cwd 展开，把不存在于 repo 的文件名传给 tar 导致备份失败。
-    local p f rel items=""
-    [ -n "${FNMUSIC_REPO_DIR}" ] || return 0
+    local p f rel items="" base="${1:-${FNMUSIC_REPO_DIR}}"
+    [ -n "${base}" ] || return 0
     for p in ".env" ".env.bak*" "config" "sources-data" "musicbox-data" "musicdl_outputs" \
              "online_favorites" "online_favorites.json" "play_history" "playlist_tracks" \
              "recommend_cache" "nm_playlists_cache" "public_playlists_cache" "cache" \
-             "llm_usage.json" "album_registry.json" "bind_registry.json"; do
+             "llm_usage.json" "album_registry.json" "bind_registry.json" "music-bridge/cache"; do
         # shellcheck disable=SC2086
-        for f in "${FNMUSIC_REPO_DIR}"/${p}; do
+        for f in "${base}"/${p}; do
             [ -e "${f}" ] || continue
-            rel="${f#"${FNMUSIC_REPO_DIR}"/}"
+            rel="${f#"${base}"/}"
             items="${items} ${rel}"
         done
     done
     echo "${items# }"
+}
+
+fnmusic_legacy_source_base() {
+    # 旧官方扩展的数据可能在已安装目录（deployment 记录）或卸载保留目录里。
+    local dep_file="${FNMUSIC_LEGACY_DEPLOYMENT_FILE:-/var/lib/${FNMUSIC_UPSTREAM_APP_ID}/deployment}"
+    local cand="" keep="" vol=""
+    if [ -f "${dep_file}" ]; then
+        cand="$(sed -n 's/.*"base"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${dep_file}" | head -n1)"
+        if [ -n "${cand}" ] && [ -d "${cand}" ] && [ -f "${cand}/.env" ]; then
+            printf '%s\n' "${cand}"
+            return 0
+        fi
+    fi
+    keep="${FNMUSIC_LEGACY_KEEP_DIR:-}"
+    if [ -z "${keep}" ]; then
+        vol="$(readlink -f -- "${FNMUSIC_APP_ROOT}/target" 2>/dev/null \
+            | sed -n 's#^\(/vol[0-9][0-9]*/\).*#\1#p')"
+        [ -n "${vol}" ] || vol="/vol1/"
+        keep="${vol}${FNMUSIC_UPSTREAM_APP_ID}-data"
+    fi
+    if [ -d "${keep}" ] && [ -f "${keep}/.env" ]; then
+        printf '%s\n' "${keep}"
+        return 0
+    fi
+    return 1
+}
+
+fnmusic_rewrite_legacy_env() {
+    # 旧 .env 里的 FNMUSIC_HOME/CACHE/FAV/PLT 都指向旧官方目录，迁移后改成新 app 的 repo。
+    local env_file="$1" old_base="$2" new_base="$3" old_keep="${4:-}"
+    python3 - "${env_file}" "${old_base}" "${new_base}" "${old_keep}" <<'PY'
+import pathlib
+import re
+import sys
+
+env_path, old_base, new_base, old_keep = sys.argv[1:5]
+p = pathlib.Path(env_path)
+text = p.read_bytes().decode("utf-8")
+m = re.search(r"(?m)^\s*(?:export\s+)?FNMUSIC_HOME\s*=\s*[\"']?([^\"'\r\n]+)", text)
+old_home = m.group(1).strip() if m else old_base
+replacements = []
+for old in (old_home, old_base, old_keep):
+    old = (old or "").strip().rstrip("/")
+    if old and old != new_base and old not in replacements:
+        replacements.append(old)
+for old in sorted(replacements, key=len, reverse=True):
+    text = text.replace(old, new_base.rstrip("/"))
+p.write_bytes(text.encode("utf-8"))
+PY
+}
+
+fnmusic_import_legacy_data() {
+    # 独立打包首次安装：停旧官方扩展并从其数据/卸载保留目录迁移。
+    [ "${FNMUSIC_APP_ID}" != "${FNMUSIC_UPSTREAM_APP_ID}" ] || return 0
+    [ -n "${FNMUSIC_REPO_DIR:-}" ] || return 0
+    local legacy_base="" items="" rel src dst
+
+    systemctl stop "${FNMUSIC_UPSTREAM_APP_ID}.service" >> "${FNMUSIC_LOG}" 2>&1 || true
+    systemctl disable "${FNMUSIC_UPSTREAM_APP_ID}.service" >> "${FNMUSIC_LOG}" 2>&1 || true
+    if [ -e "${FNMUSIC_REPO_DIR}/.env" ] || [ -L "${FNMUSIC_REPO_DIR}/.env" ]; then
+        echo "[fnmusic-ext] 独立包已有数据，跳过旧版迁移" >> "${FNMUSIC_LOG}" 2>&1
+        return 0
+    fi
+    legacy_base="$(fnmusic_legacy_source_base || true)"
+    [ -n "${legacy_base}" ] || return 0
+    if [ -f "${legacy_base}/docker-compose.yml" ]; then
+        docker compose -f "${legacy_base}/docker-compose.yml" stop >> "${FNMUSIC_LOG}" 2>&1 || true
+    fi
+    items="$(fnmusic_data_items "${legacy_base}")"
+    for rel in ${items}; do
+        src="${legacy_base}/${rel}"
+        dst="${FNMUSIC_REPO_DIR}/${rel}"
+        [ -e "${src}" ] || continue
+        [ -e "${dst}" ] && continue
+        mkdir -p "$(dirname "${dst}")" || return 1
+        cp -a "${src}" "${dst}" || return 1
+    done
+    if [ -f "${FNMUSIC_REPO_DIR}/.env" ]; then
+        fnmusic_rewrite_legacy_env "${FNMUSIC_REPO_DIR}/.env" "${legacy_base}" \
+            "${FNMUSIC_REPO_DIR}" "${FNMUSIC_LEGACY_KEEP_DIR:-}" || return 1
+    fi
+    echo "[fnmusic-ext] 已从旧版官方扩展 (${legacy_base}) 迁移数据到独立打包目录" >> "${FNMUSIC_LOG}" 2>&1
 }

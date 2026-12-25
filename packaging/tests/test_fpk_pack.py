@@ -90,7 +90,8 @@ class TestManifest:
             REPO_ROOT / "RELEASE_CHANNEL").read_text().strip()
 
     def test_template_has_placeholder(self):
-        assert "@VERSION@" in (FPK_DIR / "manifest.in").read_text(encoding="utf-8")
+        text = (FPK_DIR / "manifest.in").read_text(encoding="utf-8")
+        assert "@VERSION@" in text and "@DISPLAY_SUFFIX@" in text
 
 
 @pytest.mark.parametrize("service", ["proxy", "webui-service", "musicdl-service", "lxmusic-service"])
@@ -134,6 +135,60 @@ class TestConfig:
         resource = json.loads((stage / "config" / "resource").read_text(encoding="utf-8"))
         # NAS 文件选择（pickUserFile）需要声明的开放 API scope
         assert resource.get("api-scope") == ["trim.file.userAccess"]
+
+
+@pytest.fixture(scope="module")
+def fork_stage(tmp_path_factory) -> Path:
+    if not shutil.which("rsync"):
+        pytest.skip("rsync 不在 PATH（本地构建 stage 需 rsync）")
+    out = tmp_path_factory.mktemp("fpk-fork-stage")
+    subprocess.run(
+        ["bash", str(FPK_DIR / "build.sh"), "--stage-only", str(out),
+         "--app-id", "fnmusic-ext-fork"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return out
+
+
+class TestForkStage:
+    def test_manifest_and_ui_are_independent(self, fork_stage: Path):
+        m = _parse_manifest((fork_stage / "manifest").read_text(encoding="utf-8"))
+        assert m["appname"] == "fnmusic-ext-fork"
+        assert m["desktop_applaunchname"] == "fnmusic-ext-fork.main"
+        assert m["display_name"].endswith("（独立版）")
+        cfg = json.loads((fork_stage / "app/ui/config").read_text(encoding="utf-8"))
+        entry = cfg[".url"]["fnmusic-ext-fork.main"]
+        assert entry["url"] == "/app/fnmusic-ext-fork/"
+        assert entry["gatewayPrefix"] == "/app/fnmusic-ext-fork"
+        assert entry["gatewaySocket"] == "fnmusic-ext-fork.sock"
+        assert entry["title"].endswith("（独立版）")
+
+    def test_runtime_and_lifecycle_are_renamed_with_upstream_guard(self, fork_stage: Path):
+        common = (fork_stage / "cmd/_common").read_text(encoding="utf-8")
+        assert 'FNMUSIC_APP_ID="fnmusic-ext-fork"' in common
+        assert "FNMUSIC_UPSTREAM_APP_ID=\"$(printf '%s%s' 'fnmusic' '-ext')\"" in common
+        callback = (fork_stage / "cmd/install_callback").read_text(encoding="utf-8")
+        assert "fnmusic_import_legacy_data" in callback
+        webui = (fork_stage / "app/repo/webui-service/app.py").read_text(encoding="utf-8")
+        assert 'PACKAGED_APP_ID = "fnmusic-ext-fork"' in webui
+        assert 'UPSTREAM_APP_ID = "fnmusic" "-ext"' in webui
+        bundle = (fork_stage / "app/repo/proxy/image_bundle.py").read_text(encoding="utf-8")
+        assert 'manifest.get("app") != "fnmusic-ext-fork"' in bundle
+        for rel in ("proxy/app.py", "webui-service/app.py", "extend.sh", "docker-compose.yml",
+                    "cmd/_common", "cmd/install_callback", "manifest"):
+            data = (fork_stage / ("app/repo/" + rel if rel.startswith(("proxy/", "webui-service/")) or rel in ("extend.sh", "docker-compose.yml") else rel)).read_bytes()
+            assert b"fnmusic-ext" not in data.replace(b"fnmusic-ext-fork", b""), \
+                f"{rel} 仍残留原应用标识"
+
+    def test_default_stage_is_not_renamed(self, stage: Path):
+        m = _parse_manifest((stage / "manifest").read_text(encoding="utf-8"))
+        assert m["appname"] == "fnmusic-ext"
+        assert m["display_name"] == "fnMusic 音源扩展"
+        cfg = json.loads((stage / "app/ui/config").read_text(encoding="utf-8"))
+        assert "fnmusic-ext.main" in cfg[".url"]
+        assert cfg[".url"]["fnmusic-ext.main"]["title"] == "fnMusic 扩展管理"
 
 
 class TestWizard:

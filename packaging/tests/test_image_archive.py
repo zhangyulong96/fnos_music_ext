@@ -171,7 +171,7 @@ def _fake_docker_save(monkeypatch, layers, gzip_layers: bool):
 
 def _build_args(tmp_path: Path) -> Namespace:
     bundle = tmp_path / "assets" / "image"
-    return Namespace(image="fnmusic-sources:latest", tag=None, arch="amd64",
+    return Namespace(image="fnmusic-sources:latest", tag=None, arch="amd64", app_id="fnmusic-ext",
                      out=str(bundle / ia.ARCHIVE_NAME), xz_level=1, docker_cmd="docker",
                      manifest_out=str(bundle / "manifest.json"), app_version="3.3.0-0",
                      source_commit="abc123", dockerfile_sha="f" * 64)
@@ -211,6 +211,16 @@ def test_build_uses_system_xz(tmp_path, monkeypatch, layers):
     assert archive.open("rb").read(6) == ia.XZ_MAGIC
     assert ia.read_identity(archive)["image_id"] == json.loads(
         Path(args.manifest_out).read_text(encoding="utf-8"))["image_id"]
+
+
+def test_build_writes_independent_app_id(tmp_path, monkeypatch, layers):
+    _fake_docker_save(monkeypatch, layers, gzip_layers=False)
+    monkeypatch.setattr(ia.shutil, "which", lambda name: None)
+    args = _build_args(tmp_path)
+    args.app_id = "fnmusic-ext-fork"
+    assert ia.build(args) == 0
+    manifest = json.loads(Path(args.manifest_out).read_text(encoding="utf-8"))
+    assert manifest["app"] == "fnmusic-ext-fork"
 
 
 def test_build_rejects_arch_mismatch_and_cleans_up(tmp_path, monkeypatch, layers):

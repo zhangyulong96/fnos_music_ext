@@ -3753,6 +3753,26 @@ def test_version_newer():
     assert not webui._version_newer("abc", "2.8.3")
 
 
+def test_update_check_independent_package_skips_upstream(env_file, update_cache_clean, monkeypatch):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(200, json=GH_RELEASE)
+
+    monkeypatch.setattr(webui, "PACKAGED_APP_ID", "fnmusic-ext-fork")
+    with authed_client() as client:
+        _mock_http(handler)
+        r = client.get("/api/update-check")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["independent_package"] is True
+    assert data["has_update"] is False
+    assert data["current_version"] == "v2.0.0"
+    assert calls == []
+
+
 def test_update_check_github_first(env_file, update_cache_clean):
     paths = []
 

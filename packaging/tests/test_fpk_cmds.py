@@ -158,6 +158,8 @@ esac
             "FNMUSIC_DURABLE_LOG": self.durable_log.as_posix(),
             "FNMUSIC_UNIT_FILE": (self.tmp / "absent-unit.service").as_posix(),
             "FNMUSIC_DEPLOYMENT_FILE": (self.tmp / "absent-deployment").as_posix(),
+            "FNMUSIC_LEGACY_DEPLOYMENT_FILE": (self.tmp / "absent-legacy-deployment").as_posix(),
+            "FNMUSIC_LEGACY_KEEP_DIR": (self.tmp / "absent-legacy-keep").as_posix(),
             "HOME": self.tmp.as_posix(),
         }
         env.update({k: v for k, v in extra.items() if v is not None})
@@ -791,6 +793,104 @@ def test_install_callback_migrates_data_from_old_deployment(sb, tmp_path):
     assert result.returncode == 0, result.stderr
     assert (repo / ".env").read_text(encoding="utf-8") == "OLD_KEY=old_value\n"
     assert (repo / "online_favorites.json").read_text(encoding="utf-8") == '{"fav": true}\n'
+
+
+def _make_fork_sandbox(sb):
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "packaging" / "fpk" / "apply_app_id.py"),
+         "--app-id", "fnmusic-ext-fork", str(sb.cmd)],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    assert result.returncode == 0, result.stderr
+    sb.add_systemctl()
+    sb.add_docker()
+
+
+def _legacy_env(base: Path) -> str:
+    return (
+        f"FNMUSIC_HOME='{base}'\n"
+        f"FNMUSIC_CACHE_DIR='{base}/cache'\n"
+        f"FNMUSIC_FAV_DIR='{base}/online_favorites'\n"
+        f"FNMUSIC_PLT_DIR='{base}/playlist_tracks'\n"
+        "FNMUSIC_NETEASE_ENABLED='false'\n"
+        "CUSTOM_KEY='keepme'\n"
+    )
+
+
+def test_fork_install_callback_migrates_legacy_deployment_and_rewrites_env(sb, tmp_path):
+    repo = sb.make_repo()
+    _make_fork_sandbox(sb)
+    legacy = tmp_path / "legacy-official"
+    (legacy / "sources-data").mkdir(parents=True)
+    (legacy / "play_history").mkdir()
+    (legacy / "music-bridge" / "cache").mkdir(parents=True)
+    (legacy / "online_favorites").mkdir()
+    (legacy / ".env").write_text(_legacy_env(legacy), encoding="utf-8")
+    (legacy / "sources-data" / "state.txt").write_text("sources", encoding="utf-8")
+    (legacy / "play_history" / "h.json").write_text("[]", encoding="utf-8")
+    (legacy / "music-bridge" / "cache" / "bridge_cache.json").write_text("{}", encoding="utf-8")
+    (legacy / "online_favorites" / "fav.json").write_text("{}", encoding="utf-8")
+    (legacy / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    dep_file = tmp_path / "legacy-deployment"
+    dep_file.write_text(json.dumps({"base": str(legacy)}), encoding="utf-8")
+
+    result = sb.run(
+        "install_callback", wizard_sources="auto", wizard_extend="true",
+        FNMUSIC_LEGACY_DEPLOYMENT_FILE=str(dep_file),
+    )
+    assert result.returncode == 0, result.stderr
+    assert sb.install_args() == ["--non-interactive --webui --adopt --extend"]
+    assert (repo / "sources-data" / "state.txt").read_text(encoding="utf-8") == "sources"
+    assert (repo / "play_history" / "h.json").read_text(encoding="utf-8") == "[]"
+    assert (repo / "music-bridge" / "cache" / "bridge_cache.json").read_text(encoding="utf-8") == "{}"
+    assert (repo / "online_favorites" / "fav.json").read_text(encoding="utf-8") == "{}"
+    env_text = (repo / ".env").read_text(encoding="utf-8")
+    assert "CUSTOM_KEY='keepme'" in env_text
+    assert str(legacy) not in env_text
+    assert f"FNMUSIC_HOME='{repo}'" in env_text
+    assert f"FNMUSIC_CACHE_DIR='{repo}/cache'" in env_text
+    assert f"FNMUSIC_FAV_DIR='{repo}/online_favorites'" in env_text
+    assert f"FNMUSIC_PLT_DIR='{repo}/playlist_tracks'" in env_text
+    ctl_log = sb.ctl_log.read_text(encoding="utf-8")
+    assert "systemctl stop fnmusic-ext.service" in ctl_log
+    assert "systemctl disable fnmusic-ext.service" in ctl_log
+    assert f"compose -f {legacy}/docker-compose.yml stop" in sb.docker_log.read_text(encoding="utf-8")
+    assert "迁移数据" in (sb.pkgvar / "fnmusic-app.log").read_text(encoding="utf-8")
+
+
+def test_fork_install_callback_migrates_from_keep_dir(sb, tmp_path):
+    repo = sb.make_repo()
+    _make_fork_sandbox(sb)
+    legacy_repo = tmp_path / "old-appcenter" / "repo"
+    keep = tmp_path / "fnmusic-ext-data"
+    (keep / "sources-data").mkdir(parents=True)
+    (keep / "sources-data" / "keep.txt").write_text("kept", encoding="utf-8")
+    (keep / ".env").write_text(_legacy_env(legacy_repo), encoding="utf-8")
+
+    result = sb.run(
+        "install_callback", wizard_sources="musicdl", wizard_extend="false",
+        FNMUSIC_LEGACY_KEEP_DIR=str(keep),
+    )
+    assert result.returncode == 0, result.stderr
+    assert (repo / "sources-data" / "keep.txt").read_text(encoding="utf-8") == "kept"
+    env_text = (repo / ".env").read_text(encoding="utf-8")
+    assert str(legacy_repo) not in env_text
+    assert f"FNMUSIC_HOME='{repo}'" in env_text
+
+
+def test_fork_install_callback_keeps_existing_env(sb, tmp_path):
+    repo = sb.make_repo(env_text="CURRENT=1\n")
+    _make_fork_sandbox(sb)
+    legacy = tmp_path / "legacy-official"
+    legacy.mkdir()
+    (legacy / ".env").write_text("CURRENT=0\n", encoding="utf-8")
+    dep_file = tmp_path / "legacy-deployment"
+    dep_file.write_text(json.dumps({"base": str(legacy)}), encoding="utf-8")
+
+    result = sb.run("install_callback", wizard_sources="musicdl",
+                    FNMUSIC_LEGACY_DEPLOYMENT_FILE=str(dep_file))
+    assert result.returncode == 0, result.stderr
+    assert (repo / ".env").read_text(encoding="utf-8") == "CURRENT=1\n"
 
 
 # ------------------------------------------------------------ upgrade_init ---

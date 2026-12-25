@@ -285,7 +285,7 @@ def build(args: argparse.Namespace) -> int:
     if getattr(args, "manifest_out", None):
         manifest = {
             "schema": 1,
-            "app": "fnmusic-ext",
+            "app": getattr(args, "app_id", "fnmusic-ext") or "fnmusic-ext",
             "created": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "arch": args.arch,
             "platform": f"linux/{args.arch}",
@@ -321,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     build_parser = sub.add_parser("build", help="docker save → 重排 → xz")
     build_parser.add_argument("--image", required=True, help="要导出的本地镜像引用")
+    build_parser.add_argument("--app-id", default="fnmusic-ext",
+                              help="镜像清单应用标识（独立打包时与目标 App Center id 一致）")
     build_parser.add_argument("--tag", help="写入归档的 RepoTags（默认同 --image）")
     build_parser.add_argument("--arch", required=True, choices=("amd64", "arm64"))
     build_parser.add_argument("--out", required=True, help=f"输出归档路径（文件名 {ARCHIVE_NAME}）")

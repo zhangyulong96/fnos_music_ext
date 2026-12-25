@@ -9,7 +9,10 @@ set -euo pipefail
 #   packaging/fpk/build.sh                     # 完整打包（fnpack 缺失时自动下载）
 #   packaging/fpk/build.sh --stage-only DIR    # 只组装不打包（结构测试用）
 #   packaging/fpk/build.sh --fnpack /path/fnpack --out dist
+#   packaging/fpk/build.sh --app-id fnmusic-ext-fork --out dist
 # 环境变量: FNPACK_VERSION（默认 1.2.3）
+#           FPK_APP_ID（默认 fnmusic-ext；独立打包如 fnmusic-ext-fork）
+#           FPK_SOURCE_COMMIT（可选；无 .git 的构建目录写入镜像清单的提交号）
 #           FPK_IMAGE_ASSETS=require|auto|skip（默认 auto）
 #           skip：通用包，platform=all，不含镜像和宿主 wheel，安装时现场构建
 #           require：必须同时生成对应架构镜像和宿主 wheelhouse，文件名带
@@ -22,6 +25,7 @@ set -euo pipefail
 FPK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${FPK_DIR}/../.." && pwd)"
 VERSION="$(python3 "${REPO_ROOT}/proxy/version.py" --format version)"
+APP_ID="${FPK_APP_ID:-fnmusic-ext}"
 if [ -z "${VERSION}" ]; then
     echo "ERROR: 无法读取 ${REPO_ROOT}/VERSION" >&2
     exit 1
@@ -51,6 +55,11 @@ while [ $# -gt 0 ]; do
             OUT_DIR="$2"
             shift 2
             ;;
+        --app-id)
+            [ $# -ge 2 ] || { echo "用法: $0 --app-id <id> [--out <dir>]" >&2; exit 1; }
+            APP_ID="$2"
+            shift 2
+            ;;
         -h|--help)
             sed -n '3,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
@@ -61,6 +70,15 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+if ! [[ "${APP_ID}" =~ ^[a-z][a-z0-9-]{1,47}$ ]] || [[ "${APP_ID}" == *- ]]; then
+    echo "ERROR: 非法应用标识 ${APP_ID}（小写字母开头，只含小写字母、数字和连字符）" >&2
+    exit 1
+fi
+DISPLAY_SUFFIX=""
+if [ "${APP_ID}" != "fnmusic-ext" ]; then
+    DISPLAY_SUFFIX="（独立版）"
+fi
 
 if [ -z "${STAGE}" ]; then
     STAGE="${FPK_DIR}/.build/fpk"
@@ -123,6 +141,11 @@ rsync -a --delete \
     --exclude='assets/image/' --exclude='assets/proxy-wheels/' \
     "${REPO_ROOT}/" "${STAGE}/app/repo/"
 
+# 独立应用包：源仓库保持原 id，先在 staging 副本中统一改名，后续镜像也从这里构建。
+if [ "${APP_ID}" != "fnmusic-ext" ]; then
+    python3 "${FPK_DIR}/apply_app_id.py" --app-id "${APP_ID}" "${STAGE}/app/repo"
+fi
+
 # 注入预编译包至打包 staging 目录，实现 fpk 离线内嵌而不污染源码树
 if [ -f "${REPO_ROOT}/container/lxserver.version" ]; then
     # shellcheck disable=SC1090
@@ -175,7 +198,7 @@ if [ "${IMAGE_ASSET_MODE}" != "skip" ]; then
         BUNDLE_DIR="${STAGE}/app/repo/assets/image"
         mkdir -p "${BUNDLE_DIR}"
         echo "[fpk] 从最终 staging 构建应用镜像归档 (linux/${IMAGE_ARCH})..."
-        GIT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
+        GIT_COMMIT="${FPK_SOURCE_COMMIT:-$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)}"
         # buildx 默认 attestation 会让产物成为 manifest list，inspect/save 拿不到
         # RootFS.DiffIds；需要经典单平台镜像（支持的 docker 上显式关闭）。
         ASSET_BUILD_FLAGS=()
@@ -198,6 +221,7 @@ if [ "${IMAGE_ASSET_MODE}" != "skip" ]; then
         # 清单（镜像身份 = config 摘要 / diff_ids）由同一脚本从实际交付的归档写出。
         echo "[fpk] docker save → 重排层 → xz → ${ARCHIVE} ..."
         if ! python3 "${REPO_ROOT}/packaging/fpk/image_archive.py" build \
+            --app-id "${APP_ID}" \
             --image fnmusic-sources:latest --tag fnmusic-sources:latest \
             --arch "${IMAGE_ARCH}" --out "${ARCHIVE}" \
             --xz-level "${FPK_IMAGE_XZ_LEVEL:-6}" \
@@ -221,6 +245,7 @@ if [ "${IMAGE_ASSET_MODE}" != "skip" ]; then
         mkdir -p "${BRIDGE_BUNDLE_DIR}"
         BRIDGE_ARCHIVE="${BRIDGE_BUNDLE_DIR}/fnmusic-music-bridge-image.tar.xz"
         if ! python3 "${REPO_ROOT}/packaging/fpk/image_archive.py" build \
+            --app-id "${APP_ID}" \
             --image fnmusic-music-bridge:latest --tag fnmusic-music-bridge:latest \
             --arch "${IMAGE_ARCH}" --out "${BRIDGE_ARCHIVE}" \
             --xz-level "${FPK_IMAGE_XZ_LEVEL:-6}" \
@@ -260,6 +285,7 @@ fi
 
 # 正式和预发布的 manifest、包内 VERSION、文件名均保留数字 -N；通道另存 RELEASE_CHANNEL。
 sed -e "s/@VERSION@/${VERSION}/g" -e "s/@PLATFORM@/${MANIFEST_PLATFORM}/g" \
+    -e "s/@DISPLAY_SUFFIX@/${DISPLAY_SUFFIX}/g" \
     "${FPK_DIR}/manifest.in" > "${STAGE}/manifest"
 cp "${FPK_DIR}/ICON.PNG" "${FPK_DIR}/ICON_256.PNG" "${STAGE}/"
 cp -a "${FPK_DIR}/app/ui/." "${STAGE}/app/ui/"
@@ -267,8 +293,13 @@ cp -a "${FPK_DIR}/cmd" "${STAGE}/cmd"
 cp -a "${FPK_DIR}/config" "${STAGE}/config"
 cp -a "${FPK_DIR}/wizard" "${STAGE}/wizard"
 chmod +x "${STAGE}"/cmd/*
+sed -i "s/@DISPLAY_SUFFIX@/${DISPLAY_SUFFIX}/g" "${STAGE}/app/ui/config"
+if [ "${APP_ID}" != "fnmusic-ext" ]; then
+    python3 "${FPK_DIR}/apply_app_id.py" --app-id "${APP_ID}" \
+        "${STAGE}/manifest" "${STAGE}/cmd" "${STAGE}/config" "${STAGE}/wizard" "${STAGE}/app/ui"
+fi
 
-echo "[fpk] 组装完成: ${STAGE} (version=${VERSION})"
+echo "[fpk] 组装完成: ${STAGE} (app=${APP_ID}, version=${VERSION})"
 
 if [ "${STAGE_ONLY}" -eq 1 ]; then
     exit 0
@@ -314,7 +345,7 @@ if [ -z "${BUILT}" ]; then
 fi
 
 mkdir -p "${OUT_DIR}"
-FINAL="${OUT_DIR}/fnmusic-ext-${VERSION}${ASSET_ARCH_SUFFIX}.fpk"
+FINAL="${OUT_DIR}/${APP_ID}-${VERSION}${ASSET_ARCH_SUFFIX}.fpk"
 mv "${BUILT}" "${FINAL}"
 ( cd "$(dirname "${FINAL}")" && sha256sum "$(basename "${FINAL}")" > "$(basename "${FINAL}").sha256" )
 

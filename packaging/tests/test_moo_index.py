@@ -542,7 +542,7 @@ def test_packaging_uses_install_version_in_fpk_name_and_manifest():
     build = (root / "packaging/fpk/build.sh").read_text(encoding="utf-8")
     manifest = (root / "packaging/fpk/manifest.in").read_text(encoding="utf-8")
     assert 'VERSION="$(python3 "${REPO_ROOT}/proxy/version.py" --format version)"' in build
-    assert 'FINAL="${OUT_DIR}/fnmusic-ext-${VERSION}${ASSET_ARCH_SUFFIX}.fpk"' in build
+    assert 'FINAL="${OUT_DIR}/${APP_ID}-${VERSION}${ASSET_ARCH_SUFFIX}.fpk"' in build
     assert 'ASSET_ARCH_SUFFIX="-prebuilt-${IMAGE_ARCH}"' in build
     assert 'sed -e "s/@VERSION@/${VERSION}/g" -e "s/@PLATFORM@/${MANIFEST_PLATFORM}/g"' in build
     assert "version               = @VERSION@" in manifest
