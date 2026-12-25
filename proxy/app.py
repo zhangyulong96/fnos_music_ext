@@ -9742,6 +9742,8 @@ async def _open_online_stream(request: Request, guid: str, range_header: str | N
             client = get_musicdl_client(request.app)
             via_musicdl = True
             params = {"id": song_id_from_online_guid(guid), "proxy": "true"}
+            if fresh_url:
+                params["fresh"] = "true"
             # musicdl 只声明 mp3 强制降档能力；七档低目标再由本地真实编码率处理。
             target_q = qp.normalize_quality(quality_override) if quality_override else None
             if purpose == "download" and target_q in ("standard", "higher", "exhigh"):
@@ -10044,6 +10046,49 @@ def _register_background_fetch(request: Request, guid: str, gate_key: str,
     download = (_full_fetch_download(guid, headers, direct_target=direct_target, task_key=task_key)
                 if direct_target is not None else _full_fetch_download(guid, headers, task_key=task_key))
     _full_fetch_tasks[task_key] = asyncio.create_task(download)
+    return True
+
+
+def _register_lossless_upgrade_fetch(request: Request, guid: str, cached: str) -> bool:
+    """收藏命中低码率滚动缓存时先按最新直链重拉整轨，失败才退回转存缓存。
+
+    music-bridge 直链源偶发 429/超时会临时退到 QQ 128k mp3，播放缓存里的
+    mp3 并不说明该曲没有 flac。收藏是显式入库意图，先 fresh 重解析一次无损，
+    成功入库后清掉低码率缓存（避免列表自愈再转正出 mp3 副本）；失败则把
+    缓存 mp3 转正兜底，保证不丢歌。
+    """
+    if not CONF.get("fav_auto_bind"):
+        return False
+    headers = copy_incoming_headers(request)
+    scope = _storage_scope(headers) if CONF.get("tee_save_by_user") else ""
+    task_key = _save_task_key(guid, scope)
+    if task_key in _tee_active:
+        return False
+    existing = _full_fetch_tasks.get(task_key)
+    if existing is not None and not existing.done():
+        return False
+    now = time.monotonic()
+    _prune_full_fetch_state(now)
+    if now - _full_fetch_failed.get(task_key, -_FULL_FETCH_COOLDOWN_S) < _FULL_FETCH_COOLDOWN_S:
+        return False
+    task = asyncio.create_task(
+        _full_fetch_download(guid, headers, fresh_url=True, task_key=task_key))
+    _full_fetch_tasks[task_key] = task
+
+    def _done(t: "asyncio.Task") -> None:
+        try:
+            ok = not t.cancelled() and t.exception() is None
+        except Exception:
+            ok = False
+        if ok:
+            with _LIBRARY_FILE_LOCK:
+                current = find_cache_file(guid)
+                if current and os.path.abspath(current) == os.path.abspath(cached):
+                    _remove_quiet(cached)
+        elif os.path.isfile(cached) and _is_rolling_cache_stem(cached, guid):
+            _schedule_rolling_promote(guid, headers, cached)
+
+    task.add_done_callback(_done)
     return True
 
 
@@ -10491,7 +10536,9 @@ def _register_fav_autobind(request: Request, guid: str, user_guid: str = "",
     cached = find_cache_file(guid)
     if cached:
         if _is_rolling_cache_stem(cached, guid):
-            _schedule_rolling_promote(guid, headers, cached)
+            ext = os.path.splitext(cached)[1].lstrip(".").lower()
+            if ext in _LOSSLESS_EXTS or not _register_lossless_upgrade_fetch(request, guid, cached):
+                _schedule_rolling_promote(guid, headers, cached)
         else:
             _dispatch_official_binding(guid, headers, None)
         return

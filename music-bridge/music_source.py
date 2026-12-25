@@ -317,16 +317,22 @@ def kuwo_resolve_url(rid: str, quality: str = "lossless",
              if name not in skip}
     if not tasks:
         tasks = {"haitangw": haitangw, "lxmusic": lxmusic, "nxinxz": nxinxz}
-    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
-        futures = {
-            pool.submit(fn): name for name, fn in tasks.items()
-        }
-        for fut in as_completed(futures):
-            name = futures[fut]
-            try:
-                return fut.result()
-            except Exception as exc:
-                errors.append(f"{name}: {exc}")
+    # 直链源偶发 429/连接超时，先重试一轮瞬时失败再退到 QQ 有损回退，
+    # 避免把本来可得的 flac 误降成 mp3。
+    for attempt in range(2):
+        if attempt:
+            errors.clear()
+            time.sleep(0.35)
+        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            futures = {
+                pool.submit(fn): name for name, fn in tasks.items()
+            }
+            for fut in as_completed(futures):
+                name = futures[fut]
+                try:
+                    return fut.result()
+                except Exception as exc:
+                    errors.append(f"{name}: {exc}")
     raise SourceException("所有直链源均失败或只返回试听片段：" + "；".join(errors))
 
 
@@ -427,11 +433,11 @@ def _qq_search_song(title: str, artist: str, duration: int = 0) -> dict | None:
 
 
 def _qq_play_url(songmid: str, quality: str = "lossless") -> tuple[str, str]:
-    """取 QQ 音乐 vkey 直链；免费曲无 320k/flac 权限时逐档降级到 128k mp3/m4a。"""
+    """取 QQ 音乐 vkey 直链；无损档先试 F000 flac，再逐档降级到 320k/128k mp3/m4a。"""
     if quality in ("128", "mp3", "standard"):
         prefixes = [("M500", "mp3"), ("C400", "m4a"), ("M800", "mp3")]
     else:
-        prefixes = [("M800", "mp3"), ("M500", "mp3"), ("C400", "m4a")]
+        prefixes = [("F000", "flac"), ("M800", "mp3"), ("M500", "mp3"), ("C400", "m4a")]
     last_err = ""
     for prefix, ext in prefixes:
         filename = f"{prefix}{songmid}{songmid}.{ext}"

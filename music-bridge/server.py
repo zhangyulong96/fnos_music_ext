@@ -487,8 +487,13 @@ def _resolve_stream_url(id: str, quality: str,
                         refresh_qq: bool = False) -> dict[str, Any]:
     with _LOCK:
         cached = _URLS.get(id)
-        if cached and time.time() - cached["ts"] <= _URL_TTL:
+        # 无损请求命中已缓存的有损直链时不能复用：重新解析，给 flac 源一次机会。
+        lossy_cached = bool(cached) and str(cached.get("ext") or "").lower() in ("mp3", "m4a", "aac")
+        if cached and time.time() - cached["ts"] <= _URL_TTL and not (
+                quality != "mp3" and lossy_cached):
             return cached
+        if lossy_cached:
+            _URLS.pop(id, None)
         entry = _ITEMS.get(id)
         if not entry:
             entry = {"item": _ensure_item(id)} if _ensure_item(id) else None
@@ -581,7 +586,7 @@ def internal_resolve(id: str = Query(..., min_length=1),
 
 
 def _proxy_stream(url: str, headers: dict[str, str],
-                  range_header: str | None):
+                  range_header: str | None, ext: str = ""):
     h = dict(headers)
     if range_header:
         h["Range"] = range_header
@@ -593,6 +598,8 @@ def _proxy_stream(url: str, headers: dict[str, str],
         up.close()
         raise HTTPException(502, f"source returned {up.status_code}")
     out_headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    if ext:
+        out_headers["x-audio-ext"] = ext
     for k in ("Content-Type", "Content-Length", "Content-Range"):
         val = up.headers.get(k)
         if val:
@@ -626,12 +633,16 @@ def internal_stream(selection: str = Query(..., min_length=1),
 def stream(id: str = Query(...),
            proxy: bool = Query(False),
            quality: str = Query(""),
+           fresh: bool = Query(False),
            range_header: str | None = Header(None, alias="Range")):
+    if fresh:
+        with _LOCK:
+            _URLS.pop(id, None)
     res = _resolve_stream_url(id, quality)
     if not proxy:
         return RedirectResponse(res["url"], status_code=302)
     try:
-        return _proxy_stream(res["url"], res["headers"], range_header)
+        return _proxy_stream(res["url"], res["headers"], range_header, res.get("ext", ""))
     except HTTPException:
         with _LOCK:
             _URLS.pop(id, None)
@@ -643,14 +654,14 @@ def stream(id: str = Query(...),
                 with _LOCK:
                     _URLS.pop(id, None)
                 raise
-            return _proxy_stream(res["url"], res["headers"], range_header)
+            return _proxy_stream(res["url"], res["headers"], range_header, res.get("ext", ""))
         try:
             res = _resolve_stream_url(id, quality, exclude=[res.get("source")])
         except HTTPException:
             with _LOCK:
                 _URLS.pop(id, None)
             raise
-    return _proxy_stream(res["url"], res["headers"], range_header)
+    return _proxy_stream(res["url"], res["headers"], range_header, res.get("ext", ""))
 
 
 if __name__ == "__main__":

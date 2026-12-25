@@ -284,3 +284,46 @@ async def test_promote_dedup_concurrent_schedules(monkeypatch, asgi_audio):
     await _wait_until(lambda: os.path.isfile(dest))
     await asyncio.sleep(0.1)
     assert installs == [guid]
+
+
+@pytest.mark.anyio
+async def test_favorite_lossy_cache_prefers_fresh_lossless_download(monkeypatch):
+    """收藏命中低码率 mp3 缓存时先 fresh 重拉整轨，成功则清掉低码率缓存。"""
+    guid = "online:kuwo:6304356"
+    cached = os.path.join(p.CONF["cache_dir"], "online_kuwo_6304356.mp3")
+    with open(cached, "wb") as f:
+        f.write(b"x" * 4096)
+    _save_favorite_snapshot("user-a", guid, "牵丝戏", artist="银临&Aki阿杰")
+    calls = []
+
+    async def fake_full_fetch(g, headers, **kwargs):
+        calls.append((g, kwargs))
+        dest = os.path.join(p.CONF["library_dir"], "银临&Aki阿杰 - 牵丝戏.flac")
+        with open(dest, "wb") as f:
+            f.write(b"F" * 4096)
+
+    monkeypatch.setattr(p, "_full_fetch_download", fake_full_fetch)
+    p._register_fav_autobind(_fake_request(), guid, "user-a")
+    await _wait_until(lambda: not os.path.exists(cached))
+    assert calls == [(guid, {"fresh_url": True, "task_key": p._save_task_key(guid, "")})]
+    assert audio_files(p.CONF["library_dir"]) == ["银临&Aki阿杰 - 牵丝戏.flac"]
+
+
+@pytest.mark.anyio
+async def test_favorite_lossless_upgrade_failure_promotes_cached_mp3(monkeypatch):
+    """无损重拉失败时退回把已有 mp3 滚动缓存转正，不丢歌。"""
+    guid = "online:kuwo:657460088"
+    cached = os.path.join(p.CONF["cache_dir"], "online_kuwo_657460088.mp3")
+    with open(cached, "wb") as f:
+        f.write(b"x" * 4096)
+    _save_favorite_snapshot("user-a", guid, "荒", artist="平生不晚")
+    calls = _record_dispatch(monkeypatch)
+
+    async def fake_full_fetch(g, headers, **kwargs):
+        raise RuntimeError("upstream unavailable")
+
+    monkeypatch.setattr(p, "_full_fetch_download", fake_full_fetch)
+    p._register_fav_autobind(_fake_request(), guid, "user-a")
+    dest = os.path.join(p.CONF["library_dir"], "平生不晚 - 荒.mp3")
+    await _wait_until(lambda: os.path.isfile(dest))
+    assert calls and calls[0][0] == guid
