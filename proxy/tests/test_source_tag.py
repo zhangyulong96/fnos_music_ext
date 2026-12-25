@@ -1,4 +1,4 @@
-"""搜索结果在线来源标记：netease→[music box]、musicdl→[dl]、lx→逐曲 [脚本名-平台]
+"""搜索结果在线来源标记：netease→[music box]、musicdl→按平台细分（未知平台回退 [dl]）、lx→逐曲 [脚本名-平台]
 （如 [墨澜-kg]；脚本无法归属落 lx，平台未知回退激活源备注名或 [lx]）。
 
 标记仅改下发显示的 title/name（搜索结果列表），本地条目与收藏/历史/元数据等
@@ -85,8 +85,8 @@ def test_source_display_prefix_mapping(monkeypatch):
     ])
     assert source_display_prefix("netease") == "[music box] "
     assert source_display_prefix("lx") == "[星海源] "
-    assert source_display_prefix("kuwo") == "[dl] "
-    assert source_display_prefix("migu") == "[dl] "
+    assert source_display_prefix("kuwo") == "[酷我] "
+    assert source_display_prefix("migu") == "[咪咕] "
     assert source_display_prefix("") == ""
     # 激活源在列表里但未备注 → [lx]
     monkeypatch.setitem(CONF, "lx_source_url", "http://s2/two.js")
@@ -445,7 +445,7 @@ def test_search_merge_marks_online_not_local():
         lst = resp.json()["data"]["list"]
     titles = [it["title"] for it in lst]
     assert titles[0] == "夜曲"
-    assert "[dl] 晴天" in titles
+    assert "[咪咕] 晴天" in titles
     # 同名本地条目存在时在线去重（按干净标题），不会出现带标记的重复
     assert titles.count("晴天") == 0
 
@@ -670,7 +670,7 @@ def test_slow_descriptor_preserves_aggregate_and_refreshes_cached_labels(monkeyp
                 count = len(search_calls)
                 response = await api.get("/music/api/v1/search/track?keyword=晴天")
                 titles = [item["title"] for item in response.json()["data"]["list"]]
-                assert set(titles) == {"[实际脚本-kg] 晴天", "[dl] 夜曲"}
+                assert set(titles) == {"[实际脚本-kg] 晴天", "[咪咕] 夜曲"}
                 assert len(search_calls) == count
                 assert all("lx_script" not in item for item in entry["items"])
                 pa._schedule_lx_script_map_refresh(lx)
@@ -871,7 +871,7 @@ def test_search_show_source_toggle_controls_song_search_but_keeps_vip(monkeypatc
         monkeypatch.setitem(CONF, "search_show_source", True)
         resp_on = client.get("/music/api/v1/search/track?keyword=周杰伦")
         assert [it["title"] for it in resp_on.json()["data"]["list"]] == [
-            "夜曲", "[music box] 晴天", "[dl] 稻香", "[星海源-kg] 花海",
+            "夜曲", "[music box] 晴天", "[咪咕] 稻香", "[星海源-kg] 花海",
         ]
 
     # merge_online_tracks 关闭来源显示时仍保留 [VIP] 提示

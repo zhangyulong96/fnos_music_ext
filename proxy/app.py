@@ -89,6 +89,9 @@ try:
     from .fnlog import env_snapshot_lines, purge_stale, redact, setup_logging, write_env_snapshot
     from .fscheck import probe_dir_writable as _probe_dir_writable
     from .version import get_version
+    from .track_identity import (
+        TrackIdentity, identities_match, matches_any_identity, same_track, track_identity,
+    )
 except ImportError:  # uvicorn --app-dir proxy
     import recommend as dailyrec  # type: ignore
     from direct_play import DirectMediaTarget, DirectTargetBindings, FileTargetBindings  # type: ignore
@@ -122,6 +125,9 @@ except ImportError:  # uvicorn --app-dir proxy
     from fnlog import env_snapshot_lines, purge_stale, redact, setup_logging, write_env_snapshot  # type: ignore
     from fscheck import probe_dir_writable as _probe_dir_writable  # type: ignore
     from version import get_version  # type: ignore
+    from track_identity import (  # type: ignore
+        TrackIdentity, identities_match, matches_any_identity, same_track, track_identity,
+    )
 
 logger = logging.getLogger("fnmusic_proxy")
 _SEARCH_DIAG_ID: ContextVar[str] = ContextVar("search_diagnostic_id", default="-")
@@ -1621,21 +1627,14 @@ def is_playable_online_track(item: dict, require_id: bool = False, allow_paywall
 
 
 def _same_recording(left: dict, right: dict) -> bool:
-    """Conservative identity: never strip live/remix/version markers."""
-    for key in ("title", "artist", "version"):
-        a, b = (str(x.get(key) or "").strip().casefold() for x in (left, right))
-        if a != b or (key != "version" and not a):
-            return False
-    try:
-        a, b = float(left.get("duration_s") or 0), float(right.get("duration_s") or 0)
-        return math.isfinite(a) and math.isfinite(b) and a > 0 and b > 0 and abs(a - b) <= 2.0
-    except (TypeError, ValueError):
-        return False
+    """Conservative cross-source identity (versions, artists and duration must agree)."""
+    return same_track(left, right)
 
 
 def deduplicate_online_items(items: list[dict]) -> list[dict]:
     """Keep the published representative and strict recording alternatives."""
     result: list[dict] = []
+    result_identities: list[TrackIdentity] = []
     seen = set()
     for item in items:
         if not is_playable_online_track(item):
@@ -1644,11 +1643,18 @@ def deduplicate_online_items(items: list[dict]) -> list[dict]:
         if guid in seen:
             continue
         seen.add(guid)
-        representative = next((x for x in result if _same_recording(x, item)), None)
+        candidate_identity = track_identity(item)
+        match_index = next(
+            (index for index, known in enumerate(result_identities)
+             if identities_match(known, candidate_identity)),
+            None,
+        )
+        representative = result[match_index] if match_index is not None else None
         if representative is None:
             representative = dict(item)
             representative["_alternatives"] = list(item.get("_alternatives", []))
             result.append(representative)
+            result_identities.append(candidate_identity)
         else:
             alternatives = representative.setdefault("_alternatives", [])
             if guid not in {online_guid_from_item(x) for x in alternatives}:
@@ -5283,12 +5289,10 @@ def merge_online_tracks(
     if not raw_items:
         return upstream_json
 
-    existing_keys = set()
+    existing_identities: list[TrackIdentity] = []
     for item in target_list:
-        t = title_from_track(item)
-        a = artist_from_track(item)
-        if t and a:
-            existing_keys.add((t, a))
+        if isinstance(item, dict):
+            existing_identities.append(track_identity(item))
 
     online_limit = CONF["online_limit"]
     if not selected:
@@ -5300,9 +5304,7 @@ def merge_online_tracks(
     for online_item in raw_page:
         if not is_playable_online_track(online_item, require_id=True):
             continue
-        ot = str(online_item.get("title") or online_item.get("name") or "").strip().lower()
-        oa = str(online_item.get("artist") or "").strip().lower()
-        if ot and oa and (ot, oa) in existing_keys:
+        if matches_any_identity(online_item, existing_identities, duration_required=False):
             continue
         filtered_online.append(online_item)
 
@@ -5322,7 +5324,11 @@ def merge_online_tracks(
         orig_total = parent.get("total")
         if not isinstance(orig_total, int):
             orig_total = len(target_list) - len(page_online)
-        parent["total"] = orig_total + sum(1 for item in raw_items if is_playable_online_track(item, require_id=True) and (title_from_track(item), artist_from_track(item)) not in existing_keys)
+        parent["total"] = orig_total + sum(
+            1 for item in raw_items
+            if is_playable_online_track(item, require_id=True)
+            and not matches_any_identity(item, existing_identities, duration_required=False)
+        )
 
     return upstream_json
 
@@ -7687,9 +7693,11 @@ async def search_track(request: Request):
                 # New requests replace this round without awaiting task.done().
                 task.cancel()
     local_list = ensure_search_list(upstream_json)
-    local_keys = {(title_from_track(x), artist_from_track(x)) for x in local_list}
+    local_identities: list[TrackIdentity] = [
+        track_identity(x) for x in local_list if isinstance(x, dict)
+    ]
     total_online = sum(1 for x in entry["items"]
-                           if (title_from_track(x), artist_from_track(x)) not in local_keys
+                           if not matches_any_identity(x, local_identities, duration_required=False)
                            and _source_enabled(online_guid_from_item(x)))
     original_total = upstream_json.get("data", {}).get("total", len(local_list))
     if not isinstance(original_total, int):
@@ -7712,12 +7720,12 @@ async def search_track(request: Request):
         if need_end > len(entry["items"]):
             await _wait_deep_pages(request, keyword, entry, need_end)
             total_online = sum(1 for x in entry["items"]
-                           if (title_from_track(x), artist_from_track(x)) not in local_keys
+                           if not matches_any_identity(x, local_identities, duration_required=False)
                            and _source_enabled(online_guid_from_item(x)))
     # 本地优先全局布局：本地条目占据全局前 local_total 位，在线条目紧随其后。
     # 本页在线切片 = 全局分页区间与在线区间的交集；纯本地页（区间未触及在线段）
     # 在线切片为空，上游结果原样透传，只有 total 计入在线条数驱动客户端继续翻页。
-    selected = _online_window(entry, page, size, original_total, local_keys)
+    selected = _online_window(entry, page, size, original_total, local_identities)
     diagnostic.update(outcome="abandoned" if entry.get("abandoned") else
                       "superseded" if entry.get("superseded") else "merged",
                       local=len(local_list), online_pool=total_online,
@@ -7851,7 +7859,7 @@ async def _aggregate_search(request: Request, keyword: str, entry: dict) -> None
 
 
 def _online_window(entry: dict, page: int, size: int, local_total: int,
-                   local_keys: set | None = None) -> list[dict]:
+                   local_keys: list[TrackIdentity] | None = None) -> list[dict]:
     """本地优先布局下取本页的在线切片。
 
     全局布局：[本地 0..local_total) [在线 local_total..local_total+len(items))。
@@ -7866,7 +7874,7 @@ def _online_window(entry: dict, page: int, size: int, local_total: int,
     if start >= end:
         return []
     pool = [item for item in entry["items"]
-            if (not local_keys or (title_from_track(item), artist_from_track(item)) not in local_keys)
+            if (not local_keys or not matches_any_identity(item, local_keys, duration_required=False))
             and _source_enabled(online_guid_from_item(item))]
     return pool[start:end]
 

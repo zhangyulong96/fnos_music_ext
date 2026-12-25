@@ -1106,7 +1106,7 @@ def test_search_track_late_wait_first_source_completed(monkeypatch):
         assert items[0]["title"] == "晴天"
         # 率先返回的 musicdl 被并入
         assert items[1]["guid"] == fake_official_guid("online:kuwo:first_win")
-        assert items[1]["title"] == "[dl] 晴天 (Live)"
+        assert items[1]["title"] == "[酷我] 晴天 (Live)"
         assert items[1]["artist"] == "刘瑞琦"
 
 
@@ -2250,7 +2250,7 @@ def test_merge_online_tracks_filters_unplayable_defense():
     # 只有有效且可播的退后 (id=3) 会被合并
     assert len(items) == 1
     assert items[0]["guid"] == "online:kuwo:3"
-    assert items[0]["title"] == "[dl] 退后"
+    assert items[0]["title"] == "[酷我] 退后"
 
 
 
