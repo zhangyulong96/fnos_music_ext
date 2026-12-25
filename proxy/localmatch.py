@@ -35,6 +35,11 @@ _WS_RE = re.compile(r"\s+")
 _DB_ARTIST_SEP = "\x1f"   # GROUP_CONCAT 分隔符（与官方库读取口径一致）
 # 常见艺名前缀别名：QQ 音乐用「G.E.M.邓紫棋」，本地库常入库为「邓紫棋」
 _ARTIST_ALIAS_RE = re.compile(r"^(?:g\.e\.m\.?|gem)\s*(?=[\u4e00-\u9fff])", re.IGNORECASE)
+# 下载器/曲库清理写入的伪歌手标签：并非真实演唱者，参与歌手集合相等比较会误伤本地命中。
+_SYNTHETIC_ARTIST_TAGS = frozenset({
+    "miracle selected artist",
+    "artist page redirect cleanup 2023",
+})
 
 
 def normalize_text(value: str) -> str:
@@ -48,13 +53,16 @@ def title_key(value: str) -> str:
 
 
 def split_artist_set(value: str) -> frozenset[str]:
-    """拆出规范化后的完整歌手集合；空串返回空集合。"""
+    """拆出规范化后的完整歌手集合；剥离伪歌手标签，空串返回空集合。"""
     raw = unicodedata.normalize("NFKC", str(value or ""))
     if _DB_ARTIST_SEP in raw:
         parts = raw.split(_DB_ARTIST_SEP)
     else:
         parts = _ARTIST_SPLIT_RE.split(raw)
-    return frozenset(name for p in parts if (name := _ARTIST_ALIAS_RE.sub("", title_key(p))))
+    return frozenset(
+        name for p in parts
+        if (name := _ARTIST_ALIAS_RE.sub("", title_key(p))) and name not in _SYNTHETIC_ARTIST_TAGS
+    )
 
 
 _CANDIDATE_SQL = """

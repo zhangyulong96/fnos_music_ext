@@ -29,6 +29,10 @@ def _patch_common(monkeypatch, opener):
                         lambda *args, **kwargs: proxy.Response(b"audio-bytes"))
 
 
+async def _noop_sleep(_seconds: float) -> None:
+    return None
+
+
 @pytest.mark.anyio
 async def test_musicdl_timeout_retries_once_then_streams(monkeypatch):
     attempts = []
@@ -73,3 +77,38 @@ async def test_musicdl_non_timeout_error_is_not_retried(monkeypatch):
     response = await proxy.stream_track(_request("online:kuwo:123"))
     assert response.status_code == 404
     assert attempts == ["online:kuwo:123"]
+
+
+@pytest.mark.anyio
+async def test_musicdl_upstream_502_retries_once_then_streams(monkeypatch):
+    """musicdl 上游瞬时 502 返回 None 时重试一次，避免客户端首点跳过。"""
+    attempts = []
+
+    async def opener(request, guid, range_header, **kwargs):
+        attempts.append(guid)
+        if len(attempts) == 1:
+            return None
+        async def chunks():
+            yield b"audio-bytes"
+        return (httpx.Response(200, content=b"audio-bytes"), None, "mp3", None, chunks(), b"audio-bytes")
+
+    _patch_common(monkeypatch, opener)
+    monkeypatch.setattr(proxy.asyncio, "sleep", _noop_sleep)
+    response = await proxy.stream_track(_request("online:kuwo:123"))
+    assert response.status_code == 200
+    assert attempts == ["online:kuwo:123", "online:kuwo:123"]
+
+
+@pytest.mark.anyio
+async def test_musicdl_upstream_502_retry_is_bounded(monkeypatch):
+    attempts = []
+
+    async def opener(request, guid, range_header, **kwargs):
+        attempts.append(guid)
+        return None
+
+    _patch_common(monkeypatch, opener)
+    monkeypatch.setattr(proxy.asyncio, "sleep", _noop_sleep)
+    response = await proxy.stream_track(_request("online:kuwo:123"))
+    assert response.status_code == 404
+    assert attempts == ["online:kuwo:123", "online:kuwo:123"]

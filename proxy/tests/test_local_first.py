@@ -861,6 +861,25 @@ def test_artist_alias_prefix_gem_matches_short_name(env):
     assert localmatch.resolve_in_library(CONF["music_db"], "唯一", "G.E.M.邓紫棋") is not None
 
 
+def test_synthetic_artist_tag_matches_local_and_reports_local_path(env):
+    """下载器附加的伪歌手标签不应阻断本地命中，元数据应回报本地路径。"""
+    path, audio = _seed_library_song(
+        env, title="九张机", artists=("叶梓清", "Miracle Selected Artist"), album="世间温柔皆遗憾")
+    assert localmatch.resolve_in_library(CONF["music_db"], "九张机", "叶梓清") is not None
+    assert localmatch.resolve_in_library(CONF["music_db"], "九张机", "叶梓清/其他") is None
+    appmod.register_online_meta([{
+        "guid": GUID_KUWO, "title": "九张机", "artist": "叶梓清", "album": "九张机",
+    }])
+    with TestClient(app) as client:
+        meta = client.get("/music/api/v1/track/metadata", params={"guid": GUID_KUWO})
+        stream = client.get("/music/api/v1/track/stream", params={"guid": GUID_KUWO})
+    body = meta.json()
+    body = body.get("data", body) if isinstance(body, dict) else body
+    assert meta.status_code == 200 and body["local_path"] == path, body
+    assert body["audioSpec"]["path"] == path and body["track"]["local_path"] == path
+    assert stream.status_code == 200 and stream.content == audio
+
+
 def test_registered_vo_preserves_complete_artist_set_for_local_match(env):
     _, audio = _seed_library_song(env, artists=("甲", "乙"))
     appmod.register_online_meta([{

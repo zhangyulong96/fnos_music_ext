@@ -6141,6 +6141,7 @@ def build_metadata_payload(guid: str, data: dict | None, real_path: str = "") ->
         "isCue": False,
         "accessStatus": 0,
         "audioSpec": vo["audioSpec"],
+        "local_path": real_path or "",
     }
     return {
         "code": 0,
@@ -6152,6 +6153,7 @@ def build_metadata_payload(guid: str, data: dict | None, real_path: str = "") ->
             "album": album_obj,
             "audioSpec": vo["audioSpec"],
             "track": track,
+            "local_path": real_path or "",
         },
     }
 
@@ -12481,6 +12483,15 @@ async def stream_track(request: Request, subpath: str = ""):
                     # No playable result already has the adapter's negative
                     # cache. Only a proven dead CDN URL warrants one refresh.
                     break
+                if opened is None and source_from_online_guid(candidate) not in ("netease", "lx"):
+                    # musicdl 上游偶发 502/503/504 或空流时 `_open_online_stream`
+                    # 返回 None 而不抛异常；此前只重试超时，客户端收到一次 404
+                    # 就直接跳过当前歌曲（如九张机首点 502、4 秒后重试即 206）。
+                    # 有界重试一次，把首点瞬时故障吞在代理内。
+                    if attempt or deadline - asyncio.get_running_loop().time() <= 3:
+                        break
+                    await asyncio.sleep(0.25)
+                    continue
             if opened:
                 resp, owned, ext, info, chunks, first = opened
                 fn_diag(logger, "stream_startup", guid=candidate, first_bytes=len(first),
@@ -13573,6 +13584,7 @@ async def track_metadata(request: Request, subpath: str = ""):
             "file_size": int(local.get("size") or 0),
             "cover_url": str(meta.get("cover_url") or ""),
             "audio_spec": local.get("audio_spec") or {},
+            "local_path": real_path,
         }
     elif source_from_online_guid(guid) in ("netease", "lx"):
         data = _online_meta_for_request(request, guid)
