@@ -9848,8 +9848,66 @@ def _lossless_decode_reached_end(stderr: str) -> bool:
     return decoded + _DECODE_TAIL_SLACK_S >= duration
 
 
+# 酷我无损流尾部固定带有 30 字节加密尾块：14 字节头 + 12 字节随机内容 + 4 字节尾。
+# 该尾块覆盖最后一个 FLAC 帧，ffmpeg -xerror 在末尾报 invalid sync code /
+# decode_frame() failed；out_time 已到容器时长，旧的尾距放行会让坏文件落盘，
+# 客户端解码器却整首跳过。裁到最后一个完整音轨帧起点即可保留全部有效音频。
+_KUWO_TAIL_HEAD = bytes.fromhex("f000ff0f4740384048463c362323")
+_KUWO_TAIL_END = bytes.fromhex("0e55fff0")
+_KUWO_TAIL_LEN = 30
+
+
+def _ffprobe_bin() -> str:
+    """取与 FFMPEG_BIN 配套的 ffprobe 路径。"""
+    ffmpeg = str(tc.FFMPEG_BIN or "")
+    if ffmpeg:
+        candidate = os.path.join(os.path.dirname(ffmpeg), "ffprobe")
+        if os.path.isfile(candidate) or shutil.which(candidate):
+            return candidate
+    return shutil.which("ffprobe") or ""
+
+
+def _strip_kuwo_lossless_tail(path: str) -> bool:
+    """剥离酷我无损尾部污染块及其破坏的最后一帧，返回是否实际裁剪。"""
+    try:
+        size = os.path.getsize(path)
+        if size < _KUWO_TAIL_LEN + 1024:
+            return False
+        with open(path, "rb") as fp:
+            fp.seek(-_KUWO_TAIL_LEN, os.SEEK_END)
+            tail = fp.read(_KUWO_TAIL_LEN)
+        if (len(tail) != _KUWO_TAIL_LEN
+                or not tail.startswith(_KUWO_TAIL_HEAD)
+                or not tail.endswith(_KUWO_TAIL_END)):
+            return False
+        ffprobe = _ffprobe_bin()
+        if not ffprobe:
+            return False
+        r = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "a:0",
+             "-show_packets", "-show_entries", "packet=pos",
+             "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=120,
+        )
+        if r.returncode != 0:
+            return False
+        lines = [line.strip().rstrip(",") for line in (r.stdout or "").splitlines() if line.strip()]
+        if not lines:
+            return False
+        last_pos = int(lines[-1].split(",")[0])
+        if not (0 < last_pos < size):
+            return False
+        with open(path, "r+b") as fp:
+            fp.truncate(last_pos)
+        logger.warning("stripped corrupt kuwo lossless tail for %s (%d bytes)", path, size - last_pos)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("kuwo lossless tail strip skipped for %s: %s", path, exc)
+        return False
+
+
 def _check_audio_file(path: str) -> tuple[bool, str]:
-    """完整音频文件的音轨解码校验。
+    """完整音频文件的音轨解码校验（先剥离已知的酷我无损尾部污染块）。
 
     使用 -map 0:a:0 -vn -sn -dn -xerror 全量解码首个音轨。
     成功退出返回 (True, "ok")。非零退出时，只有进度已经走到容器时长才放行，
@@ -9859,6 +9917,7 @@ def _check_audio_file(path: str) -> tuple[bool, str]:
     """
     if not tc.FFMPEG_BIN:
         return True, "no_ffmpeg"
+    _strip_kuwo_lossless_tail(path)
     try:
         r = subprocess.run(
             [

@@ -1622,3 +1622,76 @@ def test_filter_headers_sanitizes_unicode_content_disposition():
     # 纯中文 filename 替换或 URL 编码，不保留裸中文
     assert "马頔" not in filtered["content-disposition"]
 
+
+def test_strip_kuwo_lossless_tail_cuts_to_last_packet(env, monkeypatch, tmp_path):
+    """命中酷我尾部污染块时裁到最后一个完整音轨帧起点，其他文件不动。"""
+    import subprocess
+
+    body = b"fLaC" + b"\x00" * 2044
+    tail = appmod._KUWO_TAIL_HEAD + b"\x11" * 12 + appmod._KUWO_TAIL_END
+    trailed = tmp_path / "trailed.flac"
+    trailed.write_bytes(body[:1024] + tail)
+    clean = tmp_path / "clean.flac"
+    clean.write_bytes(body)
+
+    monkeypatch.setattr(appmod, "_ffprobe_bin", lambda: "/bin/ffprobe")
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "1024\n", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert appmod._strip_kuwo_lossless_tail(str(clean)) is False
+    assert clean.read_bytes() == body
+    assert calls == []
+    assert appmod._strip_kuwo_lossless_tail(str(trailed)) is True
+    assert trailed.read_bytes() == body[:1024]
+    assert len(calls) == 1 and "ffprobe" in calls[0][0]
+
+
+def test_check_audio_file_strips_kuwo_tail_before_decode(env, monkeypatch, tmp_path):
+    """解码校验前先剥离酷我尾部污染块。"""
+    import subprocess
+
+    stripped = []
+    monkeypatch.setattr(appmod, "_strip_kuwo_lossless_tail", lambda p: stripped.append(p) or False)
+    monkeypatch.setattr(tc, "FFMPEG_BIN", "/bin/ffmpeg")
+
+    def fake_run(*args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 0, "", "Duration: 00:00:02.00\nout_time=00:00:02.00\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    part = _mk_part(tmp_path / "kuwo.part", 2048)
+    ok, reason = appmod._check_audio_file(str(part))
+    assert ok is True and reason == "ok"
+    assert stripped == [str(part)]
+
+
+def test_real_ffmpeg_strips_kuwo_tail_and_keeps_lossless(env, monkeypatch, tmp_path):
+    """真实 ffmpeg/ffprobe 下，被酷我尾块覆盖最后一帧的 flac 裁掉坏帧后仍能完整解码。"""
+    import shutil
+    import subprocess
+
+    ffmpeg_path = shutil.which("ffmpeg")
+    ffprobe_path = shutil.which("ffprobe")
+    if not ffmpeg_path or not ffprobe_path:
+        pytest.skip("宿主机无 ffmpeg/ffprobe")
+    monkeypatch.setattr(tc, "FFMPEG_BIN", ffmpeg_path)
+    monkeypatch.setattr(appmod, "_ffprobe_bin", lambda: ffprobe_path)
+    good = tmp_path / "good.flac"
+    subprocess.run(
+        [ffmpeg_path, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+         "-c:a", "flac", str(good)],
+        check=True, timeout=60,
+    )
+    raw = bytearray(good.read_bytes())
+    tail = appmod._KUWO_TAIL_HEAD + b"\x22" * 12 + appmod._KUWO_TAIL_END
+    raw[-len(tail):] = tail
+    trailed = tmp_path / "kuwo.flac"
+    trailed.write_bytes(raw)
+    assert _ffmpeg_decode_exit(ffmpeg_path, str(trailed)) == 183
+    ok, reason = appmod._check_audio_file(str(trailed))
+    assert ok is True and reason == "ok"
+    assert not trailed.read_bytes().endswith(tail)
+    assert _ffmpeg_decode_exit(ffmpeg_path, str(trailed)) == 0
