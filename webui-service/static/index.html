@@ -7,7 +7,7 @@
   <!-- 先定主题再加载样式，深色模式下避免首屏白闪 -->
   <script src="/app/fnmusic-ext/static/theme-boot.js"></script>
   <script>window.FNMUSIC_WEBUI_BUILD = "__WEBUI_BUILD__";</script>
-  <link rel="stylesheet" href="/app/fnmusic-ext/static/style.css?build=__WEBUI_BUILD__">
+  <link rel="stylesheet" href="/app/fnmusic-ext/static/style.css?build=__WEBUI_BUILD__-fn2">
   <link rel="icon" type="image/png" href="/app/fnmusic-ext/static/icon.png">
 </head>
 <body>
@@ -37,8 +37,7 @@
       </div>
       <nav class="nav" id="nav">
         <button class="nav-item active" data-page="overview" type="button"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>概览</span></button>
-        <button class="nav-item" data-page="source" type="button"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>音乐源</span></button>
-        <button class="nav-item" data-page="quality" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>播放与推荐</span></button>
+        <button class="nav-item" data-page="quality" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>播放与音质</span></button>
         <div class="nav-group">
           <button class="nav-item nav-group-title" id="nav-storage-title" type="button" aria-expanded="false" aria-controls="nav-storage-subs">
             <svg class="icon" aria-hidden="true"><use href="#i-storage"/></svg><span>储存</span><span class="nav-arrow" aria-hidden="true">▾</span>
@@ -46,32 +45,20 @@
           <div class="nav-group-subs" id="nav-storage-subs" hidden>
             <button class="nav-item nav-sub" data-page="tee" type="button"><span>边听边存</span></button>
             <button class="nav-item nav-sub" data-page="dirs" type="button"><span>目录设置</span></button>
-          </div>
-        </div>
-        <div class="nav-group">
-          <button class="nav-item nav-group-title" id="nav-advanced-title" type="button" aria-expanded="false" aria-controls="nav-advanced-subs">
-            <svg class="icon" aria-hidden="true"><use href="#i-advanced"/></svg><span>高级</span><span class="nav-arrow" aria-hidden="true">▾</span>
-          </button>
-          <div class="nav-group-subs" id="nav-advanced-subs" hidden>
-            <button class="nav-item nav-sub" data-page="search" type="button"><span>搜索设置</span></button>
-            <button class="nav-item nav-sub" data-page="lx" type="button"><span>洛雪播放策略</span></button>
-            <button class="nav-item nav-sub" data-page="llm" type="button"><span>大模型推荐</span></button>
-          </div>
-        </div>
-        <div class="nav-group">
-          <button class="nav-item nav-group-title" id="nav-experimental-title" type="button" aria-expanded="false" aria-controls="nav-experimental-subs">
-            <svg class="icon" aria-hidden="true"><use href="#i-experimental"/></svg><span>实验功能</span><span class="nav-arrow" aria-hidden="true">▾</span>
-          </button>
-          <div class="nav-group-subs" id="nav-experimental-subs" hidden>
-            <button class="nav-item nav-sub" data-page="exp-direct" type="button"><span>播放直连</span></button>
-            <button class="nav-item nav-sub" data-page="exp-musicdl-search" type="button"><span>musicdl 搜索</span></button>
-            <button class="nav-item nav-sub" data-page="exp-layout" type="button"><span>目录归类与整理</span></button>
             <button class="nav-item nav-sub" data-page="exp-cleanup" type="button"><span>垃圾清理</span></button>
+          </div>
+        </div>
+        <div class="nav-group">
+          <button class="nav-item nav-group-title" id="nav-search-title" type="button" aria-expanded="false" aria-controls="nav-search-subs">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>搜索与推荐</span><span class="nav-arrow" aria-hidden="true">▾</span>
+          </button>
+          <div class="nav-group-subs" id="nav-search-subs" hidden>
+            <button class="nav-item nav-sub" data-page="search" type="button"><span>搜索设置</span></button>
+            <button class="nav-item nav-sub" data-page="llm" type="button"><span>AI 推荐</span></button>
           </div>
         </div>
         <div class="nav-section">系统</div>
         <button class="nav-item" data-page="settings" type="button"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>设置</span></button>
-        <button class="nav-item" data-page="about" type="button"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>关于</span><span class="nav-dot" hidden></span></button>
       </nav>
       <div class="sidebar-foot" id="sidebar-foot"></div>
     </aside>
@@ -294,9 +281,9 @@
         </div>
         <div class="card">
           <div class="card-title"><span>首页推荐歌单</span><button class="help-btn" type="button" data-help="recommend" aria-label="推荐与公共歌单帮助">?</button></div>
-          <label class="switch-row"><span>显示「热门榜单」<span class="sub">在飞牛音乐首页展示飙升榜、新歌榜等热门精选</span></span><input type="checkbox" id="recommend-hot"></label>
-          <label class="switch-row"><span>显示「每日推荐」<span class="sub">每日更新，可由网易原生、AI 或本地曲库生成</span></span><input type="checkbox" id="recommend-daily"></label>
-          <label class="switch-row"><span>启用「精选公共歌单」<span class="sub">订阅各平台官方榜单与分类歌单，可按飞牛音乐用户分别配置</span></span><input type="checkbox" id="public-playlists-enabled"></label>
+          <label class="switch-row"><span>显示「热门榜单」<span class="sub">QQ 巅峰榜·热歌实时榜单</span></span><input type="checkbox" id="recommend-hot"></label>
+          <label class="switch-row"><span>显示「每日推荐」<span class="sub">按在线播放历史生成的热门曲目</span></span><input type="checkbox" id="recommend-daily"></label>
+          <label class="switch-row"><span>启用「精选公共歌单」<span class="sub">按本地曲库播放次数排序</span></span><input type="checkbox" id="public-playlists-enabled"></label>
           <div id="public-users-panel" class="stack" hidden>
             <label class="switch-row"><span>同步全部用户<span class="sub">勾选后所有用户共用同一份歌单，个人配置会独立保留</span></span><input type="checkbox" id="public-playlists-sync-all" disabled></label>
             <div class="btn-row">
@@ -341,6 +328,15 @@
               <div id="public-selected" class="stack"></div>
             </div>
           </div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>QQ 歌单解析</span></div>
+          <div class="btn-row">
+            <input class="input grow" id="qqpl-input" placeholder="粘贴 QQ 歌单链接、ID 或 JSON" aria-label="QQ 歌单链接或 ID">
+            <button class="btn" id="qqpl-parse">解析并保存</button>
+          </div>
+          <p class="hint" id="qqpl-note" hidden></p>
+          <div id="qqpl-list" class="stack"></div>
         </div>
       </section>
       <!-- 高级：洛雪播放策略 -->
@@ -761,7 +757,6 @@
   <!-- 移动端底部导航：储存、高级和实验功能含向上弹出的二级菜单 -->
   <nav class="bottom-nav" id="bottom-nav">
     <button class="nav-item active" data-page="overview" type="button"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>概览</span></button>
-    <button class="nav-item" data-page="source" type="button"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>音源</span></button>
     <button class="nav-item" data-page="quality" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>播放</span></button>
     <div class="bottom-nav-group">
       <button class="nav-item bottom-nav-trigger" id="bottom-storage-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="bottom-storage-menu">
@@ -770,31 +765,19 @@
       <div class="bottom-sub-menu" id="bottom-storage-menu" role="menu" hidden>
         <button class="bottom-sub-item" data-page="tee" role="menuitem" type="button">边听边存</button>
         <button class="bottom-sub-item" data-page="dirs" role="menuitem" type="button">目录设置</button>
-      </div>
-    </div>
-    <div class="bottom-nav-group">
-      <button class="nav-item bottom-nav-trigger" id="bottom-advanced-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="bottom-advanced-menu">
-        <svg class="icon" aria-hidden="true"><use href="#i-advanced"/></svg><span>高级</span>
-      </button>
-      <div class="bottom-sub-menu" id="bottom-advanced-menu" role="menu" hidden>
-        <button class="bottom-sub-item" data-page="search" role="menuitem" type="button">搜索设置</button>
-        <button class="bottom-sub-item" data-page="lx" role="menuitem" type="button">洛雪播放策略</button>
-        <button class="bottom-sub-item" data-page="llm" role="menuitem" type="button">大模型推荐</button>
-      </div>
-    </div>
-    <div class="bottom-nav-group">
-      <button class="nav-item bottom-nav-trigger" id="bottom-experimental-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="bottom-experimental-menu">
-        <svg class="icon" aria-hidden="true"><use href="#i-experimental"/></svg><span>实验功能</span>
-      </button>
-      <div class="bottom-sub-menu" id="bottom-experimental-menu" role="menu" hidden>
-        <button class="bottom-sub-item" data-page="exp-direct" role="menuitem" type="button">播放直连</button>
-        <button class="bottom-sub-item" data-page="exp-musicdl-search" role="menuitem" type="button">musicdl 搜索</button>
-        <button class="bottom-sub-item" data-page="exp-layout" role="menuitem" type="button">目录归类与整理</button>
         <button class="bottom-sub-item" data-page="exp-cleanup" role="menuitem" type="button">垃圾清理</button>
       </div>
     </div>
+    <div class="bottom-nav-group">
+      <button class="nav-item bottom-nav-trigger" id="bottom-search-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="bottom-search-menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>搜索</span>
+      </button>
+      <div class="bottom-sub-menu" id="bottom-search-menu" role="menu" hidden>
+        <button class="bottom-sub-item" data-page="search" role="menuitem" type="button">搜索设置</button>
+        <button class="bottom-sub-item" data-page="llm" role="menuitem" type="button">AI 推荐</button>
+      </div>
+    </div>
     <button class="nav-item" data-page="settings" type="button"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>设置</span></button>
-    <button class="nav-item" data-page="about" type="button"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>关于</span><span class="nav-dot" hidden></span></button>
   </nav>
 
   <!-- 保存条 -->
@@ -1020,7 +1003,7 @@
 
   <div class="toast" id="toast" hidden></div>
 
-  <script src="/app/fnmusic-ext/static/app.js?build=__WEBUI_BUILD__"></script>
+  <script src="/app/fnmusic-ext/static/app.js?build=__WEBUI_BUILD__-fn2"></script>
 </body>
 </html>
 

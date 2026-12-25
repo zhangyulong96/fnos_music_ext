@@ -13,7 +13,18 @@ from proxy.app import (
     library_basename,
     remember_media_path,
     write_audio_tags,
+    normalize_lrc_timestamps,
 )
+
+
+def test_normalize_lrc_timestamps_converts_bare_seconds():
+    raw = "[0.00]愿与愁 - 林俊杰\n[12.96]岁月在默数\n[61.54]下一分钟\n[00:01.83]已有标准格式"
+    assert normalize_lrc_timestamps(raw).splitlines() == [
+        "[00:00.00]愿与愁 - 林俊杰",
+        "[00:12.96]岁月在默数",
+        "[01:01.54]下一分钟",
+        "[00:01.83]已有标准格式",
+    ]
 
 
 def _assert_playback_metadata_shape(data: dict, guid: str) -> None:
@@ -1095,7 +1106,7 @@ def test_search_track_late_wait_first_source_completed(monkeypatch):
         assert items[0]["title"] == "晴天"
         # 率先返回的 musicdl 被并入
         assert items[1]["guid"] == fake_official_guid("online:kuwo:first_win")
-        assert items[1]["title"] == "[dl] 晴天 (Live)"
+        assert items[1]["title"] == "[酷我] 晴天 (Live)"
         assert items[1]["artist"] == "刘瑞琦"
 
 
@@ -2239,7 +2250,7 @@ def test_merge_online_tracks_filters_unplayable_defense():
     # 只有有效且可播的退后 (id=3) 会被合并
     assert len(items) == 1
     assert items[0]["guid"] == "online:kuwo:3"
-    assert items[0]["title"] == "[dl] 退后"
+    assert items[0]["title"] == "[酷我] 退后"
 
 
 

@@ -190,6 +190,39 @@ def test_scenario2_fav_autobind_enabled_registers_task(monkeypatch):
     assert recorded == [FAKE_KUWO1]
 
 
+def test_fav_during_tee_stream_defers_download_until_stream_released(monkeypatch):
+    """场景 2b：边听边存关闭但整轨临时流占着 _tee_active 时收藏，不丢下载任务；
+    流释放（客户端切歌关闭）后补注册后台整轨下载。"""
+    from starlette.requests import Request
+
+    monkeypatch.setitem(CONF, "fav_auto_bind", True)
+    monkeypatch.setitem(CONF, "tee_save_enabled", False)
+    monkeypatch.setitem(CONF, "tee_save_by_user", False)
+    monkeypatch.setattr(appmod, "find_cache_file", lambda guid: None)
+    recorded = []
+
+    async def fake_download(guid, headers, **_kwargs):
+        recorded.append(guid)
+
+    monkeypatch.setattr(appmod, "_full_fetch_download", fake_download)
+    appmod._fav_deferred_tasks.clear()
+    appmod._tee_active[FAKE_KUWO1] = 1
+
+    async def scenario():
+        appmod._register_fav_autobind(Request({"type": "http", "headers": []}), FAKE_KUWO1, "user-a")
+        assert recorded == []
+        appmod._tee_active.pop(FAKE_KUWO1, None)
+        for _ in range(30):
+            if recorded:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.gather(*appmod._full_fetch_tasks.values())
+
+    asyncio.run(scenario())
+    assert recorded == [FAKE_KUWO1]
+    assert FAKE_KUWO1 not in appmod._fav_deferred_tasks
+
+
 def test_scenario3_fav_autobind_skips_when_cached(monkeypatch):
     """场景 3：开关开启且本地已有缓存文件（monkeypatch find_cache_file 返回路径）时不重复注册。"""
     monkeypatch.setitem(CONF, "fav_auto_bind", True)
@@ -269,6 +302,9 @@ def test_scenario5_conf_default_and_env_watch_keys():
     # 2.5.2a：官方绑定等待与切歌续传并行数纳入热重载
     assert _ENV_WATCH_KEYS["FNMUSIC_OFFICIAL_BIND_TIMEOUT_S"] == ("official_bind_timeout_s", "bind_timeout")
     assert _ENV_WATCH_KEYS["FNMUSIC_TEE_HANDOFF_MAX"] == ("tee_handoff_max", "tee_handoff_max")
+    # 单曲加入歌单自动下载：默认关，可热重载
+    assert _ENV_WATCH_KEYS["FNMUSIC_PLAYLIST_AUTO_DOWNLOAD"] == ("playlist_auto_download", "bool")
+    assert CONF.get("playlist_auto_download") is False
 
 
 def test_fav_autobind_cooldown_and_dedup(monkeypatch):
@@ -401,6 +437,131 @@ def test_issue120_favorite_create_unaffected(monkeypatch):
 
     assert recorded == [FAKE_KUWO1]
     assert appmod._bind_pending.get(FAKE_KUWO1, {}).get("user-a", {}).get("fav") is True
+
+
+# === 单曲加入歌单自动下载 + 历史 pending 启动恢复 ===
+
+
+def test_playlist_single_add_auto_downloads_when_configured(monkeypatch):
+    """显式开启 playlist_auto_download 后：单曲加入歌单 = 显式保存，自动下载并打标。"""
+    monkeypatch.setitem(CONF, "fav_auto_bind", True)
+    monkeypatch.setitem(CONF, "playlist_auto_download", True)
+    monkeypatch.setattr(appmod, "find_cache_file", lambda guid: None)
+    recorded = []
+
+    async def fake_download(guid, headers, **_kwargs):
+        recorded.append(guid)
+
+    monkeypatch.setattr(appmod, "_full_fetch_download", fake_download)
+    with TestClient(app) as client:
+        resp = client.post(
+            "/music/api/v1/playlist/add-track",
+            json={"guid": PL_CUSTOM, "trackGUIDs": [fake_official_guid(FAKE_KUWO1)]},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"code": 0, "msg": "", "data": None}
+    assert recorded == [FAKE_KUWO1]
+    intent = appmod._bind_pending.get(FAKE_KUWO1, {}).get("user-a")
+    assert intent and PL_CUSTOM in intent["playlists"]
+    bucket = appmod.load_playlist_tracks("user-a")[PL_CUSTOM]
+    assert bucket[0]["bind"] == "pending"
+    assert bucket[0]["autodl_explicit"] is True
+
+
+def test_playlist_batch_add_stays_skipped_when_configured(monkeypatch):
+    """批量 add-track（自动播放列表形态）即使开启单曲开关也不自动下载、不打标。"""
+    monkeypatch.setitem(CONF, "fav_auto_bind", True)
+    monkeypatch.setitem(CONF, "playlist_auto_download", True)
+    monkeypatch.setattr(appmod, "find_cache_file", lambda guid: None)
+    recorded = []
+
+    async def fake_download(guid, headers, **_kwargs):
+        recorded.append(guid)
+
+    monkeypatch.setattr(appmod, "_full_fetch_download", fake_download)
+    batch = [f"online:kuwo:{228908 + i}" for i in range(4)]
+    with TestClient(app) as client:
+        resp = client.post(
+            "/music/api/v1/playlist/add-track",
+            json={"guid": PL_CUSTOM, "trackGUIDs": [fake_official_guid(g) for g in batch]},
+        )
+        assert resp.status_code == 200
+    assert recorded == []
+    bucket = appmod.load_playlist_tracks("user-a")[PL_CUSTOM]
+    assert [it["guid"] for it in bucket] == batch
+    assert all("bind" not in it and "autodl_explicit" not in it for it in bucket)
+
+
+def test_playlist_explicit_marker_survives_retry(monkeypatch):
+    """列表重试只放行带 autodl_explicit 的单曲 pending，普通歌单 pending 仍跳过。"""
+    from starlette.requests import Request
+
+    monkeypatch.setitem(CONF, "fav_auto_bind", True)
+    monkeypatch.setattr(appmod, "find_cache_file", lambda guid: "/isolated/existing.mp3")
+    dispatched = []
+    monkeypatch.setattr(appmod, "_dispatch_official_binding",
+                        lambda guid, *args: dispatched.append(guid))
+
+    async def unknown_intent(request, user_guid, playlist_guid):
+        return appmod.PLAYLIST_INTENT_UNKNOWN
+
+    monkeypatch.setattr(appmod, "_playlist_download_intent", unknown_intent)
+    plt_map = {PL_CUSTOM: [
+        {"guid": FAKE_KUWO1, "bind": "pending", "autodl_explicit": True},
+        {"guid": FAKE_KUWO2, "bind": "pending"},
+    ]}
+    appmod._bind_retry_last.clear()
+    asyncio.run(appmod._maybe_retry_official_binds(
+        Request({"type": "http", "headers": []}), "user-a", None, plt_map))
+    assert dispatched == [FAKE_KUWO1]
+    assert appmod._bind_pending.get(FAKE_KUWO1, {}).get("user-a", {}).get("playlists") == {PL_CUSTOM}
+    assert FAKE_KUWO2 not in appmod._bind_pending
+
+
+def test_startup_restore_pending_fav_downloads(monkeypatch):
+    """启动恢复：收藏 pending + 显式单曲歌单 pending 且缺文件才排下载，缓存已有/普通歌单跳过。"""
+    monkeypatch.setitem(CONF, "fav_auto_bind", True)
+    monkeypatch.setitem(CONF, "tee_save_by_user", False)
+    appmod.save_online_favorites("user-a", [
+        {"guid": "online:kuwo:900001", "bind": "pending"},
+        {"guid": "online:kuwo:900002", "bind": "pending"},
+        {"guid": "online:kuwo:900006"},
+    ])
+    appmod.save_playlist_tracks("user-a", {PL_CUSTOM: [
+        {"guid": "online:kuwo:900003", "bind": "pending", "autodl_explicit": True},
+        {"guid": "online:kuwo:900004", "bind": "pending"},
+    ]})
+    monkeypatch.setattr(appmod, "find_cache_file",
+                        lambda guid: "/library/existing.mp3" if guid == "online:kuwo:900002" else None)
+    scheduled = []
+
+    def fake_register(request, guid, gate_key):
+        scheduled.append((guid, gate_key))
+        appmod._full_fetch_tasks[guid] = asyncio.create_task(asyncio.sleep(0))
+        return True
+
+    monkeypatch.setattr(appmod, "_register_background_fetch", fake_register)
+    asyncio.run(appmod._restore_pending_fav_downloads())
+    assert scheduled == [
+        ("online:kuwo:900001", "fav_auto_bind"),
+        ("online:kuwo:900003", "fav_auto_bind"),
+    ]
+    assert appmod._bind_pending == {}
+
+
+def test_startup_restore_skipped_when_disabled(monkeypatch):
+    """关闭 fav_auto_bind 或启用按用户目录时：启动恢复不排任何下载。"""
+    appmod.save_online_favorites("user-a", [{"guid": "online:kuwo:900001", "bind": "pending"}])
+    scheduled = []
+    monkeypatch.setattr(appmod, "_register_background_fetch",
+                        lambda *args: scheduled.append(args) or True)
+    monkeypatch.setitem(CONF, "fav_auto_bind", False)
+    asyncio.run(appmod._restore_pending_fav_downloads())
+    assert scheduled == []
+    monkeypatch.setitem(CONF, "fav_auto_bind", True)
+    monkeypatch.setitem(CONF, "tee_save_by_user", True)
+    asyncio.run(appmod._restore_pending_fav_downloads())
+    assert scheduled == []
 
 
 # === issue #180：收藏 pending 自愈重试的公平性 ===

@@ -41,6 +41,8 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # /repo：复用 proxy/env_merge
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "proxy"))
+import qq_playlist  # noqa: E402
 from proxy.env_merge import (  # noqa: E402
     NETEASE_PLAYLIST_RECIPIENTS_KEY,
     env_file_lock,
@@ -2251,6 +2253,49 @@ async def _save_lx_updates(request: Request, before: dict, updates: dict,
     return None
 
 
+@app.middleware("http")
+async def op_log_middleware(request: Request, call_next):
+    """记录 WebUI 所有配置/歌单/平台等写操作，便于排障。"""
+    path = request.url.path
+    if not path.startswith("/api/") or request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return await call_next(request)
+    started = time.monotonic()
+    body = ""
+    try:
+        raw = await request.body()
+        if raw and len(raw) <= 8192:
+            body = raw.decode("utf-8", "replace")
+    except Exception:
+        pass
+    response = await call_next(request)
+    try:
+        import re as _re
+        clean = _re.sub(r'(?i)(token|secret|password|cookie|authorization)"?\s*[:=]\s*"?[^,&"\s]+',
+                        r"\1=***", body)
+        line = ("%s [op] %s %s status=%s elapsed_ms=%d body=%s" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), request.method, path,
+            response.status_code, int((time.monotonic() - started) * 1000), clean[:600]))
+        with open(OP_LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        logger.info("[op] %s %s status=%s", request.method, path, response.status_code)
+    except Exception:
+        pass
+    return response
+
+
+OP_LOG_PATH = "/repo/logs/webui-ops.log"
+
+
+@app.get("/api/op-logs")
+async def api_op_logs(limit: int = 120):
+    try:
+        with open(OP_LOG_PATH, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()[-max(1, min(limit, 500)):]
+    except OSError:
+        lines = []
+    return {"ok": True, "lines": lines}
+
+
 @app.put("/api/config")
 async def api_config_put(body: ConfigBody, request: Request):
     # 不排队：后一个保存不能在旧请求完成后悄悄覆盖新配置。
@@ -3584,3 +3629,46 @@ def _is_html(message) -> bool:
 
 
 app.add_middleware(NoCacheStaticMiddleware)
+
+
+# ---------------------------------------------- QQ 歌单解析（与 proxy/fncharts 共享缓存）
+@app.get("/api/qq-playlist")
+async def api_qq_playlist_list():
+    return {"ok": True, "items": qq_playlist.list_saved()}
+
+
+def _notify_proxy_qqpl_refresh() -> None:
+    """经共享 /run/fnmusic-ext unix socket 通知宿主代理开始后台匹配。"""
+    import glob
+    sockets = sorted(glob.glob("/run/fnmusic-ext/proxy-*/listen.sock"))
+    if not sockets:
+        return
+    try:
+        with httpx.Client(transport=httpx.HTTPTransport(uds=sockets[-1]), timeout=3) as c:
+            c.post("/api/qq-playlist/refresh")
+    except Exception:
+        pass
+
+
+@app.post("/api/qq-playlist")
+async def api_qq_playlist_save(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(content={"ok": False, "error": "请求体不是合法 JSON"}, status_code=400)
+    raw = str(body.get("raw") or "").strip()
+    do_save = bool(body.get("save", True))
+    try:
+        doc = await run_in_threadpool(qq_playlist.save if do_save else qq_playlist.fetch, raw)
+    except ValueError as exc:
+        return JSONResponse(content={"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse(content={"ok": False, "error": f"解析失败：{exc}"}, status_code=400)
+    _notify_proxy_qqpl_refresh()
+    return {"ok": True, "id": doc["id"], "title": doc["title"],
+            "count": len(doc["tracks"]), "sample": doc["tracks"][:5]}
+
+
+@app.delete("/api/qq-playlist/{pid}")
+async def api_qq_playlist_delete(pid: int):
+    return {"ok": qq_playlist.remove_saved(pid)}

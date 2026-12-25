@@ -537,27 +537,21 @@ function switchPage(page) {
   $$(".page").forEach((el) => el.classList.toggle("active", el.id === "page-" + page));
   $$("[data-page]").forEach((el) => el.classList.toggle("active", el.dataset.page === page));
 
-  const isStorageSub = page === "tee" || page === "dirs";
-  const isAdvancedSub = page === "llm" || page === "lx" || page === "search";
-  const isExperimentalSub = page === "exp-direct" || page === "exp-musicdl-search" || page === "exp-layout" || page === "exp-cleanup";
+  const isStorageSub = page === "tee" || page === "dirs" || page === "exp-cleanup";
+  const isSearchSub = page === "search" || page === "llm";
 
   const storageTitle = $("#nav-storage-title");
   if (storageTitle) storageTitle.classList.toggle("active", isStorageSub);
-  const advancedTitle = $("#nav-advanced-title");
-  if (advancedTitle) advancedTitle.classList.toggle("active", isAdvancedSub);
-  const experimentalTitle = $("#nav-experimental-title");
-  if (experimentalTitle) experimentalTitle.classList.toggle("active", isExperimentalSub);
+  const searchTitle = $("#nav-search-title");
+  if (searchTitle) searchTitle.classList.toggle("active", isSearchSub);
 
   const bottomStorage = $("#bottom-storage-trigger");
   if (bottomStorage) bottomStorage.classList.toggle("active", isStorageSub);
-  const bottomAdvanced = $("#bottom-advanced-trigger");
-  if (bottomAdvanced) bottomAdvanced.classList.toggle("active", isAdvancedSub);
-  const bottomExperimental = $("#bottom-experimental-trigger");
-  if (bottomExperimental) bottomExperimental.classList.toggle("active", isExperimentalSub);
+  const bottomSearch = $("#bottom-search-trigger");
+  if (bottomSearch) bottomSearch.classList.toggle("active", isSearchSub);
 
   if (isStorageSub) setNavGroupExpanded("storage", true, true);
-  if (isAdvancedSub) setNavGroupExpanded("advanced", true, true);
-  if (isExperimentalSub) setNavGroupExpanded("experimental", true, true);
+  if (isSearchSub) setNavGroupExpanded("search", true, true);
 
   closeBottomSubMenu(false);
 
@@ -571,7 +565,7 @@ function switchPage(page) {
 $$("[data-page]").forEach((btn) => btn.addEventListener("click", () => switchPage(btn.dataset.page)));
 
 // 一级菜单纯折叠：不跳页、不标脏、首访收起、记忆到 localStorage
-["storage", "advanced", "experimental"].forEach((group) => {
+["storage", "search"].forEach((group) => {
   const expanded = isNavGroupExpanded(group);
   setNavGroupExpanded(group, expanded, false);
   const titleBtn = $("#nav-" + group + "-title");
@@ -587,8 +581,7 @@ $$("[data-page]").forEach((btn) => btn.addEventListener("click", () => switchPag
 // 移动端底导航父项弹子菜单：外点、Escape、focus 返回
 [
   ["#bottom-storage-trigger", "#bottom-storage-menu"],
-  ["#bottom-advanced-trigger", "#bottom-advanced-menu"],
-  ["#bottom-experimental-trigger", "#bottom-experimental-menu"],
+  ["#bottom-search-trigger", "#bottom-search-menu"],
 ].forEach(([triggerSel, menuSel]) => {
   const trigger = $(triggerSel);
   const menu = $(menuSel);
@@ -4438,6 +4431,8 @@ function bindDirField(field) {
       input.value = paths[0];
       _authorizedDirs.add(paths[0]); // 选择器选中即完成授权
       schedule();
+      try { await saveConfig(); toast("已选择并保存" + field.label, "ok"); }
+      catch (e) { toast("目录已选，保存失败：" + (e.message || e), "fail"); }
     } catch (exc) {
       toast("NAS 目录选择失败：" + exc.message, "fail");
     }
@@ -5913,8 +5908,66 @@ $("#organize-modal").addEventListener("click", (ev) => {
   if (ev.target === ev.currentTarget) closeOrganizeModal();
 });
 
+
+/* -------------------------------------------------------------- QQ 歌单解析 */
+function renderQQPlaylists(items) {
+  const box = $("#qqpl-list");
+  box.innerHTML = "";
+  for (const item of items || []) {
+    const row = document.createElement("div");
+    row.className = "btn-row";
+    const label = document.createElement("span");
+    label.className = "muted grow";
+    label.textContent = `${item.title}（${item.resolved || 0}/${item.count} 首可播）`;
+    const del = document.createElement("button");
+    del.className = "btn small";
+    del.type = "button";
+    del.textContent = "移除";
+    del.addEventListener("click", async () => {
+      try {
+        await api(`/api/qq-playlist/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+        await loadQQPlaylists();
+      } catch (e) { toast(e.message || "移除失败", true); }
+    });
+    row.append(label, del);
+    box.append(row);
+  }
+}
+
+async function loadQQPlaylists() {
+  const data = await api("/api/qq-playlist");
+  renderQQPlaylists(data.items || []);
+}
+
+if ($("#qqpl-parse")) $("#qqpl-parse").addEventListener("click", async () => {
+  const input = $("#qqpl-input");
+  const note = $("#qqpl-note");
+  const raw = input.value.trim();
+  if (!raw) { toast("请输入 QQ 歌单链接、ID 或 JSON", true); return; }
+  const btn = $("#qqpl-parse");
+  btn.disabled = true;
+  note.hidden = true;
+  try {
+    const data = await api("/api/qq-playlist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ raw, save: true }),
+    }, 30000);
+    note.textContent = `已保存「${data.title}」，共 ${data.count} 首，正在匹配可播曲目`;
+    note.hidden = false;
+    input.value = "";
+    await loadQQPlaylists();
+  } catch (e) {
+    note.textContent = e.message || "解析失败";
+    note.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 /* -------------------------------------------------------------- 启动 */
 (async function boot() {
+  document.querySelectorAll('[data-page="about"]').forEach((el) => el.remove());
   initTheme().catch(() => {});  // 外观先应用（内部等宿主 SDK，不阻塞配置加载）
   await loadConfig();
   await loadStatus();
@@ -5924,5 +5977,6 @@ $("#organize-modal").addEventListener("click", (ev) => {
   await loadPlatforms(false);  // 页面加载不自动拉起预览进程，等用户点选音源
   void checkActiveConfigJob();
   if ($("#public-playlists-enabled").checked) await showPublicBrowser();
+  if ($("#qqpl-list")) loadQQPlaylists().catch(() => {});
   setInterval(loadStatus, 15000);
 })();
