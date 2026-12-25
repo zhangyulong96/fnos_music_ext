@@ -2171,6 +2171,14 @@ def test_index_served():
         assert via_desktop.status_code == 200
         assert "/app/fnmusic-ext/static/app.js" in via_desktop.text
         assert client.get("/app/fnmusic-ext/static/icon.png").status_code == 200
+        # 独立版 /app/fnmusic-ext-fork 下资源前缀必须跟着请求路径走，不能指回旧前缀
+        via_fork = client.get("/app/fnmusic-ext-fork/")
+        assert via_fork.status_code == 200
+        assert 'window.FNMUSIC_APP_BASE = "/app/fnmusic-ext-fork"' in via_fork.text
+        assert "/app/fnmusic-ext-fork/static/app.js?build=" in via_fork.text
+        assert "/app/fnmusic-ext/static/" not in via_fork.text
+        assert "__APP_BASE__" not in via_fork.text
+        assert client.get("/app/fnmusic-ext-fork/static/icon.png").status_code == 200
 
 
 def test_netease_my_playlists_defaults_and_saves(env_file):

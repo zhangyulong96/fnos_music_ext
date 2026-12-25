@@ -3629,9 +3629,12 @@ async def api_logs_export_to_nas():
 # ------------------------------------------------------------------ 静态前端 --
 
 @app.get("/")
-async def index():
+async def index(request: Request):
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    return HTMLResponse(content=html.replace("__WEBUI_BUILD__", STATIC_BUILD_ID))
+    app_base = request.scope.get("app_base") or "/app/fnmusic-ext"
+    return HTMLResponse(content=html
+                        .replace("__WEBUI_BUILD__", STATIC_BUILD_ID)
+                        .replace("__APP_BASE__", app_base))
 
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -3655,6 +3658,7 @@ class DesktopPrefixMiddleware:
                     scope = dict(scope)
                     stripped = path[len(prefix):] or "/"
                     scope["path"] = stripped
+                    scope["app_base"] = prefix
                     if isinstance(scope.get("raw_path"), (bytes, bytearray)):
                         scope["raw_path"] = stripped.encode("ascii")
                     break

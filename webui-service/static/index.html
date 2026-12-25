@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>fnmusic-ext 管理台</title>
   <!-- 先定主题再加载样式，深色模式下避免首屏白闪 -->
-  <script src="/app/fnmusic-ext/static/theme-boot.js"></script>
-  <script>window.FNMUSIC_WEBUI_BUILD = "__WEBUI_BUILD__";</script>
-  <link rel="stylesheet" href="/app/fnmusic-ext/static/style.css?build=__WEBUI_BUILD__-fn2">
-  <link rel="icon" type="image/png" href="/app/fnmusic-ext/static/icon.png">
+  <script>window.FNMUSIC_APP_BASE = "__APP_BASE__"; window.FNMUSIC_WEBUI_BUILD = "__WEBUI_BUILD__";</script>
+  <script src="__APP_BASE__/static/theme-boot.js"></script>
+  <link rel="stylesheet" href="__APP_BASE__/static/style.css?build=__WEBUI_BUILD__-fn2">
+  <link rel="icon" type="image/png" href="__APP_BASE__/static/icon.png">
 </head>
 <body>
   <!-- 线性图标精灵：内联 SVG，无外部依赖 -->
@@ -29,7 +29,7 @@
   <div class="layout">
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <img class="brand-mark" src="/app/fnmusic-ext/static/icon.png" width="38" height="38" alt="">
+        <img class="brand-mark" src="__APP_BASE__/static/icon.png" width="38" height="38" alt="">
         <div>
           <div class="brand-name">fnmusic-ext</div>
           <div class="brand-sub" id="brand-version">管理台</div>
@@ -742,7 +742,7 @@
       <section class="page" id="page-about">
         <div class="about-wrap">
           <div class="card about-head">
-            <img class="about-logo" src="/app/fnmusic-ext/static/icon.png" width="72" height="72" alt="">
+            <img class="about-logo" src="__APP_BASE__/static/icon.png" width="72" height="72" alt="">
             <div class="about-name">fnmusic-ext</div>
             <div class="about-badges">
               <span class="badge" id="about-version">v-</span>
@@ -1057,7 +1057,7 @@
 
   <div class="toast" id="toast" hidden></div>
 
-  <script src="/app/fnmusic-ext/static/app.js?build=__WEBUI_BUILD__-fn2"></script>
+  <script src="__APP_BASE__/static/app.js?build=__WEBUI_BUILD__-fn2"></script>
 </body>
 </html>
 

@@ -25,26 +25,17 @@ _MOD = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_MOD)
 serve = _MOD.serve
 socket_path_for = _MOD.socket_path_for
-_normalize_desktop_prefix = _MOD._normalize_desktop_prefix
+_strip_desktop_prefix = _MOD._strip_desktop_prefix
 
 
-def test_normalize_desktop_prefix_fork():
-    head = b"GET /app/fnmusic-ext-fork/static/app.js?build=1 HTTP/2.0\r\nhost: 192.168.18.58\r\n\r\n"
-    assert _normalize_desktop_prefix(head) == (
-        b"GET /app/fnmusic-ext/static/app.js?build=1 HTTP/2.0\r\n"
-        b"host: 192.168.18.58\r\nConnection: close\r\n\r\n")
-    keep_alive = (
-        b"GET /app/fnmusic-ext-fork/api/config HTTP/1.1\r\n"
-        b"host: 192.168.18.58\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n")
-    assert _normalize_desktop_prefix(keep_alive) == (
-        b"GET /app/fnmusic-ext/api/config HTTP/1.1\r\n"
-        b"host: 192.168.18.58\r\nConnection: close\r\n\r\n")
-    plain = b"GET /api/status HTTP/1.1\r\nhost: localhost\r\n\r\n"
-    assert _normalize_desktop_prefix(plain) == plain
+def test_strip_desktop_prefix():
+    assert _strip_desktop_prefix("/app/fnmusic-ext-fork/static/app.js") == "/static/app.js"
+    assert _strip_desktop_prefix("/app/fnmusic-ext/api/config") == "/api/config"
+    assert _strip_desktop_prefix("/api/status") == "/api/status"
 
 
-def test_fork_keep_alive_forces_close_and_next_connection_normalizes(tmp_path: Path):
-    """桌面网关在同一 keep-alive 连接上复用请求，只改写首请求会导致后续 fork 前缀 404。"""
+def test_fork_prefix_passes_through_on_keep_alive(tmp_path: Path):
+    """桌面网关原样透传应用前缀，WebUI 按实际前缀下发资源；keep-alive 不再被强制拆连。"""
     class _ConnHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         seen: list[tuple[str, str]] = []
@@ -71,11 +62,10 @@ def test_fork_keep_alive_forces_close_and_next_connection_normalizes(tmp_path: P
                 f"GET {path} HTTP/1.1\r\nHost: localhost\r\n"
                 "Connection: keep-alive\r\n\r\n").encode()
             data = _request(sock_path, raw)
-            expected = path.replace("/app/fnmusic-ext-fork", "/app/fnmusic-ext")
-            assert data.endswith((expected + "|close").encode())
+            assert data.endswith((path + "|keep-alive").encode())
         assert _ConnHandler.seen == [
-            ("/app/fnmusic-ext/api/config", "close"),
-            ("/app/fnmusic-ext/api/status", "close"),
+            ("/app/fnmusic-ext-fork/api/config", "keep-alive"),
+            ("/app/fnmusic-ext-fork/api/status", "keep-alive"),
         ]
     finally:
         server.shutdown()

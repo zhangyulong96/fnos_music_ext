@@ -62,12 +62,13 @@ PID_FILE = Path("/run/fnmusic-ext/webui-gateway.pid")
 CONNECT_TIMEOUT = 5
 RELAY_TIMEOUT = 180
 
-HOST_FILE_PATHS = ("/app/fnmusic-ext/api/host-file", "/api/host-file")
+DESKTOP_PREFIXES = ("/app/fnmusic-ext-fork", "/app/fnmusic-ext")
+HOST_FILE_PATHS = ("/api/host-file",)
 HOST_FILE_MAX_BODY = 1 << 20          # 请求体上限 1MB（只装一个路径字符串）
 HOST_FILE_MAX_BYTES = 9_000_000       # 与 lxmusic SCRIPT_MAX_BYTES 对齐
-FS_CHECK_PATHS = ("/app/fnmusic-ext/api/fs-check", "/api/fs-check")
+FS_CHECK_PATHS = ("/api/fs-check",)
 FS_CHECK_MAX_BODY = 1 << 20           # 同 host-file：只装一个路径字符串
-LOG_EXPORT_PATHS = ("/app/fnmusic-ext/api/logs/export", "/api/logs/export")
+LOG_EXPORT_PATHS = ("/api/logs/export",)
 LOG_EXPORT_MAX_BODY = 1 << 20
 LOG_EXPORT_VOLUME = re.compile(r"/vol[1-9][0-9]*(?:/.+)?\Z")
 LOG_EXPORT_FILENAME = re.compile(r"fnmusic-logs-[0-9]{14}-[0-9a-f]{8}\.zip\Z")
@@ -89,6 +90,14 @@ ORGANIZE_LAYOUTS = frozenset(("flat", "artist", "album", "artist_album"))
 SELF_UPDATE_ROOT = "/api/self-update"
 SELF_UPDATE_MAX_HEADER = 16 * 1024
 SELF_UPDATE_MAX_BODY = 4096
+
+
+def _strip_desktop_prefix(target: str) -> str:
+    """剥掉任意桌面应用前缀，保留 WebUI 原始路径供网关特例端点匹配。"""
+    for prefix in DESKTOP_PREFIXES:
+        if target == prefix or target.startswith(prefix + "/"):
+            return target[len(prefix):] or "/"
+    return target
 
 
 def socket_path_for(base: Path) -> Path:
@@ -486,7 +495,7 @@ def _post_request_path(head_raw: bytes) -> "str | None":
     parts = request_line.split()
     if len(parts) < 2 or parts[0].upper() != "POST":
         return None
-    return parts[1]
+    return _strip_desktop_prefix(parts[1])
 
 
 def _is_host_file_request(head_raw: bytes) -> bool:
@@ -505,14 +514,9 @@ def _maintenance_target(head_raw: bytes):
     parts = head_raw.split(b"\r\n", 1)[0].decode("latin-1").split()
     if len(parts) < 2:
         return None
-    target = parts[1]
-    prefix = "/app/fnmusic-ext"
-    if target.startswith(prefix + "/"):
-        target = target[len(prefix):]
+    target = _strip_desktop_prefix(parts[1])
     # Reserve the entire namespace, including malformed/unknown maintenance paths.
-    decoded = unquote(target)
-    if decoded.startswith(prefix + "/"):
-        decoded = decoded[len(prefix):]
+    decoded = _strip_desktop_prefix(unquote(target))
     if target.startswith(MAINTENANCE_ROOT) or decoded.startswith(MAINTENANCE_ROOT):
         return parts[0], target
     return None
@@ -522,13 +526,8 @@ def _self_update_target(head_raw: bytes):
     parts = head_raw.split(b"\r\n", 1)[0].decode("latin-1").split()
     if len(parts) < 2:
         return None
-    target = parts[1]
-    prefix = "/app/fnmusic-ext"
-    if target.startswith(prefix + "/"):
-        target = target[len(prefix):]
-    decoded = unquote(target)
-    if decoded.startswith(prefix + "/"):
-        decoded = decoded[len(prefix):]
+    target = _strip_desktop_prefix(parts[1])
+    decoded = _strip_desktop_prefix(unquote(target))
     path_only = target.split("?", 1)[0]
     decoded_path = decoded.split("?", 1)[0]
     if path_only == SELF_UPDATE_ROOT or path_only.startswith(SELF_UPDATE_ROOT + "/"):
@@ -712,10 +711,7 @@ def handle_self_update(client: socket.socket, head_raw: bytes, method: str, targ
         if method == "GET" and (int(length) != 0 or initial_body):
             raise ValueError("查询不允许请求体")
 
-        prefix = "/app/fnmusic-ext"
-        clean_target = target
-        if clean_target.startswith(prefix + "/"):
-            clean_target = clean_target[len(prefix):]
+        clean_target = _strip_desktop_prefix(target)
         if "?" in clean_target:
             path, query = clean_target.split("?", 1)
         else:
@@ -817,37 +813,6 @@ def handle_self_update(client: socket.socket, head_raw: bytes, method: str, targ
         client.close()
 
 
-def _normalize_desktop_prefix(head_raw: bytes) -> bytes:
-    """独立版桌面网关前缀 /app/fnmusic-ext-fork 归一化为 WebUI 认的 /app/fnmusic-ext。
-
-    网关只改写连接上的第一个请求头，后续 keep-alive 请求由 _relay 原样转发；
-    因此归一化命中时必须强制 Connection: close，让桌面网关为每个请求新建连接，
-    否则同一 keep-alive 连接上的 /api/config 与静态资源会带着 fork 前缀 404。
-    """
-    head, hdr_sep, body = head_raw.partition(b"\r\n\r\n")
-    request_line, sep, rest = head.partition(b"\r\n")
-    parts = request_line.split(b" ")
-    if len(parts) < 2 or not parts[1].startswith(b"/app/fnmusic-ext-fork"):
-        return head_raw
-    parts[1] = b"/app/fnmusic-ext" + parts[1][len(b"/app/fnmusic-ext-fork"):]
-    lines = rest.split(b"\r\n") if rest else []
-    out: list[bytes] = []
-    has_connection = False
-    for line in lines:
-        lower = line.lower()
-        if lower.startswith(b"connection:"):
-            if not has_connection:
-                out.append(b"Connection: close")
-                has_connection = True
-            continue
-        if lower.startswith(b"keep-alive:"):
-            continue
-        out.append(line)
-    if not has_connection:
-        out.append(b"Connection: close")
-    return b" ".join(parts) + sep + b"\r\n".join(out) + hdr_sep + body
-
-
 def _handle(client: socket.socket, upstream: tuple[str, int]) -> None:
     client.settimeout(CONNECT_TIMEOUT)
     head = _read_request_head(client)
@@ -855,7 +820,6 @@ def _handle(client: socket.socket, upstream: tuple[str, int]) -> None:
         client.close()
         return
     head_raw, headers = head
-    head_raw = _normalize_desktop_prefix(head_raw)
     maintenance = _maintenance_target(head_raw)
     if maintenance is not None:
         handle_maintenance(client, head_raw, *maintenance)

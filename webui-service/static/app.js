@@ -1,16 +1,16 @@
 /* fnmusic-ext WebUI — 原生 JS，无框架无外部资产。 */
 "use strict";
 
-// 飞牛桌面用 HTTPS 打开管理窗，页面必须挂在同源路径 /app/fnmusic-ext 下。
-// WebUI 自己也会剥掉这个前缀。管理接口只认飞牛网关注入的管理员头。
-const APP_BASE = "/app/fnmusic-ext";
+// 飞牛桌面用 HTTPS 打开管理窗，页面挂在同源路径 /app/<应用名> 下（独立版为 /app/fnmusic-ext-fork）。
+// 前缀由 index.html 按实际请求路径下发，避免静态资源/接口请求打到旧应用前缀。
+const APP_BASE = window.FNMUSIC_APP_BASE || "/app/fnmusic-ext";
 
 // 直连模式自动跳转：port 8774 直连时维护功能（整理/清理/用户列表）不可用，
 // 自动跳转到飞牛桌面网关以获得完整功能。
 (function redirectToDesktopIfNeeded() {
   try {
     if (window.location.port === "8774") {
-      const desktopUrl = window.location.protocol + "//" + window.location.hostname + ":5666/app/fnmusic-ext/";
+      const desktopUrl = window.location.protocol + "//" + window.location.hostname + ":5666" + APP_BASE + "/";
       window.location.replace(desktopUrl);
     }
   } catch (_) { /* ignore */ }
@@ -4311,7 +4311,7 @@ let trimSdk = null;
 async function loadTrimSdk() {
   if (trimSdk !== null) return trimSdk;
   try {
-    const mod = await import("/app/fnmusic-ext/static/vendor/trim-web-app.js");
+    const mod = await import(APP_BASE + "/static/vendor/trim-web-app.js");
     trimSdk = new mod.TrimApp();
   } catch (_) {
     trimSdk = false;

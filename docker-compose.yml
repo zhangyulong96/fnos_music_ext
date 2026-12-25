@@ -37,6 +37,8 @@ services:
     volumes:
       - ./sources-data:/data
       - .:/repo
+      # WebUI 源码与宿主仓库单一来源：更新仓库即更新运行代码，避免镜像内 /srv 与 /repo 两份漂移
+      - ./webui-service:/srv/webui-service:ro
       # Expose the host maintenance socket so the WebUI can handle maintenance
       # endpoints (organize/cleanup/music-users) even when the fnOS desktop
       # gateway fails to intercept the request.
