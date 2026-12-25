@@ -13,6 +13,7 @@ set -euo pipefail
 # 环境变量: FNPACK_VERSION（默认 1.2.3）
 #           FPK_APP_ID（默认 fnmusic-ext；独立打包如 fnmusic-ext-fork）
 #           FPK_SOURCE_COMMIT（可选；无 .git 的构建目录写入镜像清单的提交号）
+#           FPK_NOSIGN=1（仅本地调试：fnpack 缺少开发者证书时允许生成未签名包）
 #           FPK_IMAGE_ASSETS=require|auto|skip（默认 auto）
 #           skip：通用包，platform=all，不含镜像和宿主 wheel，安装时现场构建
 #           require：必须同时生成对应架构镜像和宿主 wheelhouse，文件名带
@@ -333,7 +334,13 @@ fi
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
-if ! (cd "${WORK_DIR}" && "${FNPACK_BIN}" build --directory "${STAGE}"); then
+FNPACK_BUILD_ARGS=(build)
+if [ "${FPK_NOSIGN:-0}" = "1" ]; then
+    echo "[WARN] FPK_NOSIGN=1：生成未签名调试包，仅用于本机验证，不能用于正式发布。" >&2
+    FNPACK_BUILD_ARGS+=(--nosign)
+fi
+FNPACK_BUILD_ARGS+=(--directory "${STAGE}")
+if ! (cd "${WORK_DIR}" && "${FNPACK_BIN}" "${FNPACK_BUILD_ARGS[@]}"); then
     echo "ERROR: fnpack build 失败" >&2
     exit 1
 fi

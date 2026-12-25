@@ -419,6 +419,17 @@ class TestPayload:
         assert not list(repo.rglob("__pycache__"))
         assert not [p for p in repo.iterdir() if p.name.startswith(".venv")]
 
+    def test_wrapped_sources_are_plain_text_in_payload(self, stage: Path):
+        """仓库里曾被 Base64 包装的源文件必须以源码/样式正文进入镜像构建上下文。"""
+        repo = stage / "app" / "repo"
+        playlist = (repo / "proxy/qq_playlist.py").read_text(encoding="utf-8")
+        compile(playlist, "proxy/qq_playlist.py", "exec")
+        assert "def fetch(" in playlist
+        css = (repo / "webui-service/static/style.css").read_text(encoding="utf-8")
+        assert css.lstrip().startswith("/*")
+        assert ".data-table" in css
+        assert len(css.splitlines()) > 100
+
     def test_stage_only_has_no_image_bundle(self, stage: Path):
         """3.0.0+：--stage-only 结构组装默认不构建镜像（CI runner 有 Docker 也不触发
         数分钟构建）；镜像资产只由 FPK_IMAGE_ASSETS=require 的正式/CI 打包注入。"""

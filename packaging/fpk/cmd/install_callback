@@ -29,7 +29,9 @@ fi
 
 # 1.5 独立应用包：官方原版与独立版使用不同 app id/unit/socket，首次安装时停旧服务并迁移数据。
 if [ "${FNMUSIC_APP_ID}" != "${FNMUSIC_UPSTREAM_APP_ID}" ]; then
+    fnmusic_capture_legacy_runtime
     if ! fnmusic_import_legacy_data; then
+        fnmusic_restore_legacy_runtime
         fnmusic_fail "旧版数据迁移失败，请检查 ${FNMUSIC_DURABLE_LOG}"
     fi
 fi
@@ -78,6 +80,7 @@ if ! fnmusic_run_logged bash ./install.sh "${ARGS[@]}"; then
     # 过程输出已在 FNMUSIC_DURABLE_LOG，弹窗带上该路径和错误行。
     # 回滚不删 compose 容器，这里先清掉，避免空挂载孤儿占名。
     fnmusic_cleanup_sources_container
+    fnmusic_restore_legacy_runtime
     fnmusic_fail_from_log "安装失败"
 fi
 

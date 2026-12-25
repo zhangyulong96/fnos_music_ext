@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable
 
 ARCHIVE_NAME = "fnmusic-sources-image.tar.xz"
+BRIDGE_ARCHIVE_NAME = "fnmusic-music-bridge-image.tar.xz"
 DEFAULT_XZ_LEVEL = 6
 GZIP_MAGIC = b"\x1f\x8b"
 XZ_MAGIC = b"\xfd7zXZ\x00"
@@ -48,6 +49,14 @@ _CHUNK = 4 * 1024 * 1024
 
 class ArchiveError(Exception):
     """归档不可用；调用方决定是否回退。"""
+
+
+def archive_name_for(image: str) -> str:
+    """按镜像仓库名确定归档文件名，避免 sources/bridge 的清单互相错指。"""
+    repo = image.rsplit("/", 1)[-1].split("@", 1)[0].split(":", 1)[0]
+    if repo == "fnmusic-music-bridge":
+        return BRIDGE_ARCHIVE_NAME
+    return ARCHIVE_NAME
 
 
 def info(msg: str) -> None:
@@ -292,7 +301,7 @@ def build(args: argparse.Namespace) -> int:
             "image_tag": args.tag or args.image,
             "image_id": identity["image_id"],
             "rootfs_diff_ids": identity["diff_ids"],
-            "archive": ARCHIVE_NAME,
+            "archive": Path(args.out).name,
             "archive_sha256": archive_sha,
             "archive_bytes": archive_bytes,
             "dockerfile_sha256": args.dockerfile_sha,
@@ -325,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
                               help="镜像清单应用标识（独立打包时与目标 App Center id 一致）")
     build_parser.add_argument("--tag", help="写入归档的 RepoTags（默认同 --image）")
     build_parser.add_argument("--arch", required=True, choices=("amd64", "arm64"))
-    build_parser.add_argument("--out", required=True, help=f"输出归档路径（文件名 {ARCHIVE_NAME}）")
+    build_parser.add_argument("--out", required=True, help="输出归档路径（sources 用 fnmusic-sources-image.tar.xz，bridge 用 fnmusic-music-bridge-image.tar.xz）")
     build_parser.add_argument("--xz-level", type=int, default=DEFAULT_XZ_LEVEL,
                               help=f"xz 压缩等级（默认 {DEFAULT_XZ_LEVEL}）")
     build_parser.add_argument("--docker-cmd", default=os.environ.get("FNMUSIC_DOCKER_CMD", "docker"))
@@ -341,8 +350,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "build":
         if not 0 <= args.xz_level <= 9:
             parser.error("--xz-level 取值 0..9")
-        if Path(args.out).name != ARCHIVE_NAME:
-            parser.error(f"--out 文件名必须是 {ARCHIVE_NAME}")
+        expected = archive_name_for(args.image)
+        if Path(args.out).name != expected:
+            parser.error(f"--out 文件名必须是 {expected}")
         return build(args)
     return normalize_command(args)
 

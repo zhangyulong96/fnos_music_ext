@@ -1,1 +1,187 @@
-IiIiUVEg5q2M5Y2V6Kej5p6Q77yI5a+56b2QIE11c2ljIOmhueebriBjb3JlL3FxX3BsYXlsaXN0X2RsLnB577yJ77ya5YiG5Lqr6ZO+5o6lIC8g57qvIElEIC8gSlNPTuOAggoK5L6bIGZubXVzaWMgV2ViVUkg5ZCO56uv5LiO5a6/5Li75Luj55CG5YWx5ZCM5L2/55So77yb6Kej5p6Q57uT5p6c6JC955uY5Yiw5YWx5Lqr57yT5a2Y55uu5b2V77yMCueUseWuv+S4u+S7o+eQhuS+p+eahCBmbmNoYXJ0cyDlkI7lj7DljLnphY3kuLrlj6/mkq3lnKjnur/mm7Lnm67lubbms6jlhaXpppbpobXmrYzljZXjgIIKIiIiCmZyb20gX19mdXR1cmVfXyBpbXBvcnQgYW5ub3RhdGlvbnMKCmltcG9ydCBqc29uCmltcG9ydCBvcwppbXBvcnQgcmUKaW1wb3J0IHRpbWUKCmltcG9ydCBodHRweAoKUVFfUExBWUxJU1RfQVBJID0gKAogICAgImh0dHBzOi8vYy55LnFxLmNvbS9xem9uZS9mY2ctYmluL2ZjZ191Y2NfZ2V0Y2RpbmZvX2J5aWRzX2NwLmZjZyIKICAgICI/dHlwZT0xJmpzb249MSZ1dGY4PTEmb25seXNvbmc9MCZkaXNzdGlkPXtwaWR9IgogICAgIiZmb3JtYXQ9anNvbiZnX3RrPTUzODEmbG9naW5VaW49MCZob3N0VWluPTAmcGxhdGZvcm09eXFxJm5lZWROZXdDb2RlPTAiCikKSEVBREVSUyA9IHsiVXNlci1BZ2VudCI6ICJNb3ppbGxhLzUuMCIsICJSZWZlcmVyIjogImh0dHBzOi8veS5xcS5jb20vIn0KX0RFRkFVTFRfQ0FDSEUgPSAoCiAgICAiL3ZvbDEvQGFwcGNlbnRlci9mbm11c2ljLWV4dC9yZXBvL2NhY2hlL3FxX3BsYXlsaXN0cyIKICAgIGlmIG9zLnBhdGguaXNkaXIoIi92b2wxL0BhcHBjZW50ZXIvZm5tdXNpYy1leHQvcmVwbyIpCiAgICBlbHNlICIvcmVwby9jYWNoZS9xcV9wbGF5bGlzdHMiCikKQ0FDSEVfRElSID0gb3MuZW52aXJvbi5nZXQoIkZOTVVTSUNfUVFfUExBWUxJU1RfRElSIiwgX0RFRkFVTFRfQ0FDSEUpCgoKZGVmIHBhcnNlX3BsYXlsaXN0X2lkKHJhdzogc3RyKSAtPiBpbnQ6CiAgICAiIiLku47liIbkuqvpk77mjqXmiJbnuq/mlbDlrZfkuK3mj5Dlj5bmrYzljZUgSUTjgIIiIiIKICAgIHMgPSBzdHIocmF3IG9yICIiKS5zdHJpcCgpCiAgICBpZiBzLmlzZGlnaXQoKToKICAgICAgICByZXR1cm4gaW50KHMpCiAgICBtID0gcmUuc2VhcmNoKHIiWz8mXWlkPShcZCspIiwgcykKICAgIGlmIG06CiAgICAgICAgcmV0dXJuIGludChtLmdyb3VwKDEpKQogICAgbSA9IHJlLnNlYXJjaChyIi8oPzpwbGF5bGlzdHxwbGF5c3F1YXJlfHRhb2dlKS8oXGQrKSIsIHMpCiAgICBpZiBtOgogICAgICAgIHJldHVybiBpbnQobS5ncm91cCgxKSkKICAgIG0gPSByZS5zZWFyY2gociIoXGR7Nix9KSIsIHMpCiAgICBpZiBtOgogICAgICAgIHJldHVybiBpbnQobS5ncm91cCgxKSkKICAgIHJhaXNlIFZhbHVlRXJyb3IoIuaXoOazleS7jui+k+WFpeS4reino+aekOWHuiBRUSDmrYzljZUgSUQiKQoKCmRlZiBfanNvbl9pbnB1dChyYXc6IHN0cikgLT4gZGljdDoKICAgIGRvYyA9IGpzb24ubG9hZHMocmF3KQogICAgcm93cyA9IGRvYy5nZXQoInNvbmdzIikgb3IgZG9jLmdldCgidHJhY2tzIikgb3IgZG9jIGlmIGlzaW5zdGFuY2UoZG9jLCBkaWN0KSBlbHNlIGRvYwogICAgaWYgbm90IGlzaW5zdGFuY2Uocm93cywgbGlzdCk6CiAgICAgICAgcmFpc2UgVmFsdWVFcnJvcigiSlNPTiDmrYzljZXmoLzlvI/pnIDkuLrmrYzmm7LmlbDnu4TmiJblkKsgc29uZ3MvdHJhY2tzIOaVsOe7hCIpCiAgICB0cmFja3MgPSBbXQogICAgZm9yIHJvdyBpbiByb3dzOgogICAgICAgIGlmIG5vdCBpc2luc3RhbmNlKHJvdywgZGljdCk6CiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgdGl0bGUgPSBzdHIocm93LmdldCgidGl0bGUiKSBvciByb3cuZ2V0KCJuYW1lIikgb3Igcm93LmdldCgic29uZ25hbWUiKSBvciAiIikuc3RyaXAoKQogICAgICAgIGlmIG5vdCB0aXRsZToKICAgICAgICAgICAgY29udGludWUKICAgICAgICBzaW5nZXIgPSByb3cuZ2V0KCJhcnRpc3QiKSBvciByb3cuZ2V0KCJzaW5nZXIiKSBvciAiIgogICAgICAgIGlmIGlzaW5zdGFuY2Uoc2luZ2VyLCBsaXN0KToKICAgICAgICAgICAgc2luZ2VyID0gIi8iLmpvaW4oc3RyKHMuZ2V0KCJuYW1lIikgb3IgIiIpIGZvciBzIGluIHNpbmdlciBpZiBpc2luc3RhbmNlKHMsIGRpY3QpKQogICAgICAgIHRyYWNrcy5hcHBlbmQoewogICAgICAgICAgICAidGl0bGUiOiB0aXRsZSwKICAgICAgICAgICAgImFydGlzdCI6IHN0cihzaW5nZXIgb3IgIiIpLnN0cmlwKCksCiAgICAgICAgICAgICJhbGJ1bSI6IHN0cihyb3cuZ2V0KCJhbGJ1bSIpIG9yIHJvdy5nZXQoImFsYnVtbmFtZSIpIG9yICIiKS5zdHJpcCgpLAogICAgICAgICAgICAiZHVyYXRpb25fcyI6IGludChyb3cuZ2V0KCJkdXJhdGlvbl9zIikgb3Igcm93LmdldCgiaW50ZXJ2YWwiKSBvciAwKSwKICAgICAgICAgICAgInNvbmdtaWQiOiBzdHIocm93LmdldCgic29uZ21pZCIpIG9yIHJvdy5nZXQoIm1pZCIpIG9yICIiKSwKICAgICAgICAgICAgInNpemVmbGFjIjogaW50KHJvdy5nZXQoInNpemVmbGFjIikgb3IgMCksCiAgICAgICAgICAgICJjaGFydF9yYW5rIjogbGVuKHRyYWNrcykgKyAxLAogICAgICAgIH0pCiAgICBpZiBub3QgdHJhY2tzOgogICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoIkpTT04g5q2M5Y2V5Lit5rKh5pyJ5Y+v6Kej5p6Q55qE5q2M5puyIikKICAgIHBpZCA9IGludChkb2MuZ2V0KCJpZCIpIG9yIDApIGlmIGlzaW5zdGFuY2UoZG9jLCBkaWN0KSBlbHNlIDAKICAgIGlmIG5vdCBwaWQ6CiAgICAgICAgaCA9IDAKICAgICAgICBmb3IgY2ggaW4gKHN0cihkb2MuZ2V0KCJuYW1lIikgb3IgIiIpIGlmIGlzaW5zdGFuY2UoZG9jLCBkaWN0KSBlbHNlICIiKSArIHRyYWNrc1swXVsidGl0bGUiXToKICAgICAgICAgICAgaCA9IChoICogMzEgKyBvcmQoY2gpKSAmIDB4RkZGRkZGRkYKICAgICAgICBwaWQgPSAxMDAwMDAwMDAgKyBoCiAgICByZXR1cm4geyJpZCI6IHBpZCwgInRpdGxlIjogc3RyKGRvYy5nZXQoIm5hbWUiKSBvciBkb2MuZ2V0KCJ0aXRsZSIpIG9yICLlr7zlhaXmrYzljZUiKQogICAgICAgICAgICBpZiBpc2luc3RhbmNlKGRvYywgZGljdCkgZWxzZSAi5a+85YWl5q2M5Y2VIiwgInRyYWNrcyI6IHRyYWNrcywgInRzIjogaW50KHRpbWUudGltZSgpKX0KCgpkZWYgZmV0Y2gocmF3OiBzdHIpIC0+IGRpY3Q6CiAgICAiIiLop6PmnpAgUVEg5q2M5Y2V6ZO+5o6lIC8gSUQgLyBKU09O77yM6L+U5Zue5Y6f5aeL5puy55uu5YiX6KGo44CCIiIiCiAgICBzID0gc3RyKHJhdyBvciAiIikuc3RyaXAoKQogICAgaWYgbm90IHM6CiAgICAgICAgcmFpc2UgVmFsdWVFcnJvcigi6K+36L6T5YWlIFFRIOatjOWNlemTvuaOpeOAgUlEIOaIliBKU09OIikKICAgIGlmIHMuc3RhcnRzd2l0aCgieyIpIG9yIHMuc3RhcnRzd2l0aCgiWyIpOgogICAgICAgIHJldHVybiBfanNvbl9pbnB1dChzKQogICAgcGlkID0gcGFyc2VfcGxheWxpc3RfaWQocykKICAgIHRyeToKICAgICAgICByID0gaHR0cHguZ2V0KFFRX1BMQVlMSVNUX0FQSS5mb3JtYXQocGlkPXBpZCksIGhlYWRlcnM9SEVBREVSUywgdGltZW91dD0xMikKICAgICAgICByLnJhaXNlX2Zvcl9zdGF0dXMoKQogICAgICAgIGRvYyA9IHIuanNvbigpCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGU6CiAgICAgICAgcmFpc2UgVmFsdWVFcnJvcihmIlFRIOatjOWNleaOpeWPo+ivt+axguWksei0pe+8mntlfSIpIGZyb20gTm9uZQogICAgaWYgaW50KGRvYy5nZXQoImNvZGUiKSBvciAwKSAhPSAwOgogICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoZiJRUSDmrYzljZXmjqXlj6Pov5Tlm54gY29kZT17ZG9jLmdldCgnY29kZScpfe+8iOatjOWNleWPr+iDveS4jeWtmOWcqOaIluS4uuengeacie+8iSIpCiAgICBjZGxpc3QgPSBkb2MuZ2V0KCJjZGxpc3QiKSBvciBbXQogICAgaWYgbm90IGlzaW5zdGFuY2UoY2RsaXN0LCBsaXN0KSBvciBub3QgY2RsaXN0OgogICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoIlFRIOatjOWNlei/lOWbnue8uuWwkSBjZGxpc3QiKQogICAgY2QgPSBjZGxpc3RbMF0KICAgIHRpdGxlID0gc3RyKGNkLmdldCgiZGlzc25hbWUiKSBvciAiIikuc3RyaXAoKSBvciBmIlFRIOatjOWNlSB7cGlkfSIKICAgIHRyYWNrcyA9IFtdCiAgICBmb3IgZW50cnkgaW4gKGNkLmdldCgic29uZ2xpc3QiKSBvciBbXSk6CiAgICAgICAgaWYgbm90IGlzaW5zdGFuY2UoZW50cnksIGRpY3QpOgogICAgICAgICAgICBjb250aW51ZQogICAgICAgIG5hbWUgPSBzdHIoZW50cnkuZ2V0KCJzb25nbmFtZSIpIG9yICIiKS5zdHJpcCgpCiAgICAgICAgaWYgbm90IG5hbWU6CiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgc2luZ2VycyA9IGVudHJ5LmdldCgic2luZ2VyIikgb3IgW10KICAgICAgICBhcnRpc3QgPSAiLyIuam9pbihzdHIoeC5nZXQoIm5hbWUiKSBvciAiIikgZm9yIHggaW4gc2luZ2VycyBpZiBpc2luc3RhbmNlKHgsIGRpY3QpIGFuZCB4LmdldCgibmFtZSIpKQogICAgICAgIHRyYWNrcy5hcHBlbmQoewogICAgICAgICAgICAidGl0bGUiOiBuYW1lLAogICAgICAgICAgICAiYXJ0aXN0IjogYXJ0aXN0LAogICAgICAgICAgICAiYWxidW0iOiBzdHIoZW50cnkuZ2V0KCJhbGJ1bW5hbWUiKSBvciAiIiksCiAgICAgICAgICAgICJkdXJhdGlvbl9zIjogaW50KGVudHJ5LmdldCgiaW50ZXJ2YWwiKSBvciAwKSwKICAgICAgICAgICAgInNvbmdtaWQiOiBzdHIoZW50cnkuZ2V0KCJzb25nbWlkIikgb3IgIiIpLAogICAgICAgICAgICAic2l6ZWZsYWMiOiBpbnQoZW50cnkuZ2V0KCJzaXplZmxhYyIpIG9yIDApLAogICAgICAgICAgICAiY2hhcnRfcmFuayI6IGxlbih0cmFja3MpICsgMSwKICAgICAgICB9KQogICAgaWYgbm90IHRyYWNrczoKICAgICAgICByYWlzZSBWYWx1ZUVycm9yKGYiUVEg5q2M5Y2V44CMe3RpdGxlfeOAjeayoeaciei/lOWbnuatjOabsiIpCiAgICByZXR1cm4geyJpZCI6IHBpZCwgInRpdGxlIjogdGl0bGUsICJ0cmFja3MiOiB0cmFja3MsICJ0cyI6IGludCh0aW1lLnRpbWUoKSl9CgoKZGVmIF9wYXRoKHBpZDogaW50KSAtPiBzdHI6CiAgICByZXR1cm4gb3MucGF0aC5qb2luKENBQ0hFX0RJUiwgZiJ7aW50KHBpZCl9Lmpzb24iKQoKCmRlZiBzYXZlKHJhdzogc3RyKSAtPiBkaWN0OgogICAgIiIi6Kej5p6Q5bm25L+d5a2Y5q2M5Y2V77yb5bey5Yy56YWN55qE5Y+v5pKt57uT5p6c5Zyo6YeN6Kej5p6Q5pe25L+d55WZ44CCIiIiCiAgICBkb2MgPSBmZXRjaChyYXcpCiAgICBwaWQgPSBpbnQoZG9jWyJpZCJdKQogICAgb3MubWFrZWRpcnMoQ0FDSEVfRElSLCBleGlzdF9vaz1UcnVlKQogICAgcGF0aCA9IF9wYXRoKHBpZCkKICAgIGlmIG9zLnBhdGguaXNmaWxlKHBhdGgpOgogICAgICAgIHRyeToKICAgICAgICAgICAgb2xkID0ganNvbi5sb2FkKG9wZW4ocGF0aCwgZW5jb2Rpbmc9InV0Zi04IikpCiAgICAgICAgICAgIGlmIG9sZC5nZXQoInJlc29sdmVkIik6CiAgICAgICAgICAgICAgICBkb2NbInJlc29sdmVkIl0gPSBvbGRbInJlc29sdmVkIl0KICAgICAgICAgICAgICAgIGRvY1sicmVzb2x2ZWRfdHMiXSA9IG9sZC5nZXQoInJlc29sdmVkX3RzIiwgMCkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCiAgICB0bXAgPSBwYXRoICsgIi50bXAiCiAgICB3aXRoIG9wZW4odG1wLCAidyIsIGVuY29kaW5nPSJ1dGYtOCIpIGFzIGY6CiAgICAgICAganNvbi5kdW1wKGRvYywgZiwgZW5zdXJlX2FzY2lpPUZhbHNlKQogICAgb3MucmVwbGFjZSh0bXAsIHBhdGgpCiAgICByZXR1cm4gZG9jCgoKZGVmIGxpc3Rfc2F2ZWQoKSAtPiBsaXN0W2RpY3RdOgogICAgb3V0ID0gW10KICAgIGlmIG5vdCBvcy5wYXRoLmlzZGlyKENBQ0hFX0RJUik6CiAgICAgICAgcmV0dXJuIG91dAogICAgZm9yIGZuIGluIG9zLmxpc3RkaXIoQ0FDSEVfRElSKToKICAgICAgICBpZiBub3QgZm4uZW5kc3dpdGgoIi5qc29uIik6CiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgdHJ5OgogICAgICAgICAgICBkb2MgPSBqc29uLmxvYWQob3Blbihvcy5wYXRoLmpvaW4oQ0FDSEVfRElSLCBmbiksIGVuY29kaW5nPSJ1dGYtOCIpKQogICAgICAgICAgICBvdXQuYXBwZW5kKHsKICAgICAgICAgICAgICAgICJpZCI6IGRvYy5nZXQoImlkIiksCiAgICAgICAgICAgICAgICAidGl0bGUiOiBkb2MuZ2V0KCJ0aXRsZSIpLAogICAgICAgICAgICAgICAgImNvdW50IjogbGVuKGRvYy5nZXQoInRyYWNrcyIpIG9yIFtdKSwKICAgICAgICAgICAgICAgICJyZXNvbHZlZCI6IGxlbihkb2MuZ2V0KCJyZXNvbHZlZCIpIG9yIFtdKSwKICAgICAgICAgICAgICAgICJ0cyI6IGRvYy5nZXQoInRzIiksCiAgICAgICAgICAgIH0pCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgY29udGludWUKICAgIHJldHVybiBzb3J0ZWQob3V0LCBrZXk9bGFtYmRhIGQ6IGQuZ2V0KCJ0cyIpIG9yIDAsIHJldmVyc2U9VHJ1ZSkKCgpkZWYgZ2V0X3NhdmVkKHBpZDogaW50KSAtPiBkaWN0IHwgTm9uZToKICAgIHBhdGggPSBfcGF0aChwaWQpCiAgICBpZiBub3Qgb3MucGF0aC5pc2ZpbGUocGF0aCk6CiAgICAgICAgcmV0dXJuIE5vbmUKICAgIHRyeToKICAgICAgICByZXR1cm4ganNvbi5sb2FkKG9wZW4ocGF0aCwgZW5jb2Rpbmc9InV0Zi04IikpCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIHJldHVybiBOb25lCgoKZGVmIHJlbW92ZV9zYXZlZChwaWQ6IGludCkgLT4gYm9vbDoKICAgIHBhdGggPSBfcGF0aChwaWQpCiAgICBpZiBvcy5wYXRoLmlzZmlsZShwYXRoKToKICAgICAgICBvcy5yZW1vdmUocGF0aCkKICAgICAgICByZXR1cm4gVHJ1ZQogICAgcmV0dXJuIEZhbHNlCg==
+"""QQ 歌单解析（对齐 Music 项目 core/qq_playlist_dl.py）：分享链接 / 纯 ID / JSON。
+
+供 fnmusic WebUI 后端与宿主代理共同使用；解析结果落盘到共享缓存目录，
+由宿主代理侧的 fncharts 后台匹配为可播在线曲目并注入首页歌单。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+
+import httpx
+
+QQ_PLAYLIST_API = (
+    "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg"
+    "?type=1&json=1&utf8=1&onlysong=0&disstid={pid}"
+    "&format=json&g_tk=5381&loginUin=0&hostUin=0&platform=yqq&needNewCode=0"
+)
+HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://y.qq.com/"}
+_DEFAULT_CACHE = (
+    "/vol1/@appcenter/fnmusic-ext/repo/cache/qq_playlists"
+    if os.path.isdir("/vol1/@appcenter/fnmusic-ext/repo")
+    else "/repo/cache/qq_playlists"
+)
+CACHE_DIR = os.environ.get("FNMUSIC_QQ_PLAYLIST_DIR", _DEFAULT_CACHE)
+
+
+def parse_playlist_id(raw: str) -> int:
+    """从分享链接或纯数字中提取歌单 ID。"""
+    s = str(raw or "").strip()
+    if s.isdigit():
+        return int(s)
+    m = re.search(r"[?&]id=(\d+)", s)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"/(?:playlist|playsquare|taoge)/(\d+)", s)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d{6,})", s)
+    if m:
+        return int(m.group(1))
+    raise ValueError("无法从输入中解析出 QQ 歌单 ID")
+
+
+def _json_input(raw: str) -> dict:
+    doc = json.loads(raw)
+    rows = doc.get("songs") or doc.get("tracks") or doc if isinstance(doc, dict) else doc
+    if not isinstance(rows, list):
+        raise ValueError("JSON 歌单格式需为歌曲数组或含 songs/tracks 数组")
+    tracks = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("title") or row.get("name") or row.get("songname") or "").strip()
+        if not title:
+            continue
+        singer = row.get("artist") or row.get("singer") or ""
+        if isinstance(singer, list):
+            singer = "/".join(str(s.get("name") or "") for s in singer if isinstance(s, dict))
+        tracks.append({
+            "title": title,
+            "artist": str(singer or "").strip(),
+            "album": str(row.get("album") or row.get("albumname") or "").strip(),
+            "duration_s": int(row.get("duration_s") or row.get("interval") or 0),
+            "songmid": str(row.get("songmid") or row.get("mid") or ""),
+            "sizeflac": int(row.get("sizeflac") or 0),
+            "chart_rank": len(tracks) + 1,
+        })
+    if not tracks:
+        raise ValueError("JSON 歌单中没有可解析的歌曲")
+    pid = int(doc.get("id") or 0) if isinstance(doc, dict) else 0
+    if not pid:
+        h = 0
+        for ch in (str(doc.get("name") or "") if isinstance(doc, dict) else "") + tracks[0]["title"]:
+            h = (h * 31 + ord(ch)) & 0xFFFFFFFF
+        pid = 100000000 + h
+    return {"id": pid, "title": str(doc.get("name") or doc.get("title") or "导入歌单")
+            if isinstance(doc, dict) else "导入歌单", "tracks": tracks, "ts": int(time.time())}
+
+
+def fetch(raw: str) -> dict:
+    """解析 QQ 歌单链接 / ID / JSON，返回原始曲目列表。"""
+    s = str(raw or "").strip()
+    if not s:
+        raise ValueError("请输入 QQ 歌单链接、ID 或 JSON")
+    if s.startswith("{") or s.startswith("["):
+        return _json_input(s)
+    pid = parse_playlist_id(s)
+    try:
+        r = httpx.get(QQ_PLAYLIST_API.format(pid=pid), headers=HEADERS, timeout=12)
+        r.raise_for_status()
+        doc = r.json()
+    except Exception as e:
+        raise ValueError(f"QQ 歌单接口请求失败：{e}") from None
+    if int(doc.get("code") or 0) != 0:
+        raise ValueError(f"QQ 歌单接口返回 code={doc.get('code')}（歌单可能不存在或为私有）")
+    cdlist = doc.get("cdlist") or []
+    if not isinstance(cdlist, list) or not cdlist:
+        raise ValueError("QQ 歌单返回缺少 cdlist")
+    cd = cdlist[0]
+    title = str(cd.get("dissname") or "").strip() or f"QQ 歌单 {pid}"
+    tracks = []
+    for entry in (cd.get("songlist") or []):
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("songname") or "").strip()
+        if not name:
+            continue
+        singers = entry.get("singer") or []
+        artist = "/".join(str(x.get("name") or "") for x in singers if isinstance(x, dict) and x.get("name"))
+        tracks.append({
+            "title": name,
+            "artist": artist,
+            "album": str(entry.get("albumname") or ""),
+            "duration_s": int(entry.get("interval") or 0),
+            "songmid": str(entry.get("songmid") or ""),
+            "sizeflac": int(entry.get("sizeflac") or 0),
+            "chart_rank": len(tracks) + 1,
+        })
+    if not tracks:
+        raise ValueError(f"QQ 歌单「{title}」没有返回歌曲")
+    return {"id": pid, "title": title, "tracks": tracks, "ts": int(time.time())}
+
+
+def _path(pid: int) -> str:
+    return os.path.join(CACHE_DIR, f"{int(pid)}.json")
+
+
+def save(raw: str) -> dict:
+    """解析并保存歌单；已匹配的可播结果在重解析时保留。"""
+    doc = fetch(raw)
+    pid = int(doc["id"])
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    path = _path(pid)
+    if os.path.isfile(path):
+        try:
+            old = json.load(open(path, encoding="utf-8"))
+            if old.get("resolved"):
+                doc["resolved"] = old["resolved"]
+                doc["resolved_ts"] = old.get("resolved_ts", 0)
+        except Exception:
+            pass
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False)
+    os.replace(tmp, path)
+    return doc
+
+
+def list_saved() -> list[dict]:
+    out = []
+    if not os.path.isdir(CACHE_DIR):
+        return out
+    for fn in os.listdir(CACHE_DIR):
+        if not fn.endswith(".json"):
+            continue
+        try:
+            doc = json.load(open(os.path.join(CACHE_DIR, fn), encoding="utf-8"))
+            out.append({
+                "id": doc.get("id"),
+                "title": doc.get("title"),
+                "count": len(doc.get("tracks") or []),
+                "resolved": len(doc.get("resolved") or []),
+                "ts": doc.get("ts"),
+            })
+        except Exception:
+            continue
+    return sorted(out, key=lambda d: d.get("ts") or 0, reverse=True)
+
+
+def get_saved(pid: int) -> dict | None:
+    path = _path(pid)
+    if not os.path.isfile(path):
+        return None
+    try:
+        return json.load(open(path, encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def remove_saved(pid: int) -> bool:
+    path = _path(pid)
+    if os.path.isfile(path):
+        os.remove(path)
+        return True
+    return False

@@ -893,6 +893,34 @@ def test_fork_install_callback_keeps_existing_env(sb, tmp_path):
     assert (repo / ".env").read_text(encoding="utf-8") == "CURRENT=1\n"
 
 
+def test_fork_install_callback_failure_restores_legacy_runtime(sb, tmp_path):
+    """独立包首装失败（源文件异常/健康检查超时）后，旧官方服务必须能重新拉起。"""
+    repo = sb.make_repo()
+    sb.is_active_rc = 0
+    _make_fork_sandbox(sb)
+    legacy = tmp_path / "legacy-official"
+    legacy.mkdir()
+    (legacy / ".env").write_text(_legacy_env(legacy), encoding="utf-8")
+    (legacy / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    dep_file = tmp_path / "legacy-deployment"
+    dep_file.write_text(json.dumps({"base": str(legacy)}), encoding="utf-8")
+
+    result = sb.run(
+        "install_callback", wizard_sources="musicdl", wizard_extend="false",
+        FNMUSIC_LEGACY_DEPLOYMENT_FILE=str(dep_file), STUB_INSTALL_RC="1",
+    )
+    assert result.returncode != 0
+    ctl_log = sb.ctl_log.read_text(encoding="utf-8")
+    assert "systemctl stop fnmusic-ext.service" in ctl_log
+    assert "systemctl disable fnmusic-ext.service" in ctl_log
+    assert "systemctl enable fnmusic-ext.service" in ctl_log
+    assert "systemctl start fnmusic-ext.service" in ctl_log
+    docker_log = sb.docker_log.read_text(encoding="utf-8")
+    assert "docker rm -f fnmusic-sources" in docker_log
+    assert "docker rm -f fnmusic-music-bridge" in docker_log
+    assert f"compose -f {legacy}/docker-compose.yml up -d --no-build" in docker_log
+
+
 # ------------------------------------------------------------ upgrade_init ---
 
 def test_upgrade_init_backup_ignores_caller_cwd_env_bak(sb, tmp_path):

@@ -127,6 +127,40 @@ fnmusic_cleanup_sources_container() {
     docker rm -f fnmusic-sources >/dev/null 2>&1 || true
 }
 
+fnmusic_capture_legacy_runtime() {
+    # 独立应用替换官方服务前记录旧服务状态，安装/迁移失败时按原状态恢复。
+    FNMUSIC_LEGACY_WAS_ACTIVE=0
+    FNMUSIC_LEGACY_WAS_ENABLED=0
+    [ "${FNMUSIC_APP_ID}" != "${FNMUSIC_UPSTREAM_APP_ID}" ] || return 0
+    if systemctl is-active --quiet "${FNMUSIC_UPSTREAM_APP_ID}.service" >/dev/null 2>&1; then
+        FNMUSIC_LEGACY_WAS_ACTIVE=1
+    fi
+    if systemctl is-enabled --quiet "${FNMUSIC_UPSTREAM_APP_ID}.service" >/dev/null 2>&1; then
+        FNMUSIC_LEGACY_WAS_ENABLED=1
+    fi
+}
+
+fnmusic_restore_legacy_runtime() {
+    # 迁移后安装失败：清掉占用全局容器名的新容器，恢复旧 compose 与旧服务。
+    [ "${FNMUSIC_APP_ID}" != "${FNMUSIC_UPSTREAM_APP_ID}" ] || return 0
+    local legacy_base=""
+    docker rm -f fnmusic-music-bridge >/dev/null 2>&1 || true
+    fnmusic_cleanup_sources_container
+    [ "${FNMUSIC_LEGACY_WAS_ACTIVE:-0}" = 1 ] || {
+        [ "${FNMUSIC_LEGACY_WAS_ENABLED:-0}" = 1 ] && \
+            systemctl enable "${FNMUSIC_UPSTREAM_APP_ID}.service" >> "${FNMUSIC_LOG}" 2>&1 || true
+        return 0
+    }
+    legacy_base="$(fnmusic_legacy_source_base || true)"
+    if [ -n "${legacy_base}" ] && [ -f "${legacy_base}/docker-compose.yml" ]; then
+        docker compose -f "${legacy_base}/docker-compose.yml" up -d --no-build >> "${FNMUSIC_LOG}" 2>&1 || true
+    fi
+    if [ "${FNMUSIC_LEGACY_WAS_ENABLED:-0}" = 1 ]; then
+        systemctl enable "${FNMUSIC_UPSTREAM_APP_ID}.service" >> "${FNMUSIC_LOG}" 2>&1 || true
+    fi
+    systemctl start "${FNMUSIC_UPSTREAM_APP_ID}.service" >> "${FNMUSIC_LOG}" 2>&1 || true
+}
+
 fnmusic_env_value() {
     # Read a single key from ${FNMUSIC_REPO_DIR}/.env using proxy/env_merge.py
     # without sourcing or evaluating .env contents.

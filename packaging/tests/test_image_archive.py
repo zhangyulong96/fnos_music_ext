@@ -223,6 +223,29 @@ def test_build_writes_independent_app_id(tmp_path, monkeypatch, layers):
     assert manifest["app"] == "fnmusic-ext-fork"
 
 
+def test_build_writes_bridge_archive_manifest(tmp_path, monkeypatch, layers):
+    _fake_docker_save(monkeypatch, layers, gzip_layers=False)
+    monkeypatch.setattr(ia.shutil, "which", lambda name: None)
+    args = _build_args(tmp_path)
+    args.image = "fnmusic-music-bridge:latest"
+    args.tag = args.image
+    args.out = str(Path(args.out).parent / ia.BRIDGE_ARCHIVE_NAME)
+    assert ia.build(args) == 0
+    manifest = json.loads(Path(args.manifest_out).read_text(encoding="utf-8"))
+    assert manifest["archive"] == ia.BRIDGE_ARCHIVE_NAME
+    assert manifest["image_tag"] == "fnmusic-music-bridge:latest"
+    _, archive = ib.check(Path(args.out).parent)
+    assert archive.name == ia.BRIDGE_ARCHIVE_NAME
+
+
+def test_cli_archive_name_tracks_image(tmp_path):
+    assert ia.archive_name_for("fnmusic-sources:latest") == ia.ARCHIVE_NAME
+    assert ia.archive_name_for("fnmusic-music-bridge:latest") == ia.BRIDGE_ARCHIVE_NAME
+    with pytest.raises(SystemExit):
+        ia.main(["build", "--image", "fnmusic-music-bridge:latest", "--arch", "amd64",
+                 "--out", str(tmp_path / ia.ARCHIVE_NAME)])
+
+
 def test_build_rejects_arch_mismatch_and_cleans_up(tmp_path, monkeypatch, layers):
     _fake_docker_save(monkeypatch, layers, gzip_layers=True)
     monkeypatch.setattr(ia.shutil, "which", lambda name: None)
