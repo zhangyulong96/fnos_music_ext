@@ -5632,6 +5632,61 @@ test("扫描管理员：未改动时不提交凭据，静默自动填充成对�
   assert.strictEqual(cfg.FNMUSIC_SCAN_ADMIN_PASSWORD, "");
 });
 
+test("音乐源平台：普通保存不提交平台键，只有明确修改才提交", async () => {
+  reset();
+  qsaRegistry.set("input[name=provider]", [{ value: "musicdl", checked: true }]);
+  const cfgValues = {
+    FNMUSIC_MUSICDL_ENABLED: "true",
+    FNMUSIC_NETEASE_ENABLED: "false",
+    FNMUSIC_LX_ENABLED: "false",
+    FNMUSIC_ONLINE_SOURCES: "KuwoMusicClient,MiguMusicClient",
+  };
+  enqueue("/app/fnmusic-ext/api/config", { values: { ...cfgValues } });
+  const container = document.querySelector("#platform-list");
+  let chips = [];
+  container.querySelectorAll = (sel) => {
+    if (sel !== ".chip[data-platform]") return [];
+    // 模拟真实 DOM：每次重绘都换新节点，避免旧节点上的监听器重复触发。
+    chips = ["MiguMusicClient", "KuwoMusicClient"].map((name) => {
+      const chip = stubEl();
+      chip.dataset.platform = name;
+      return chip;
+    });
+    return chips;
+  };
+  await global.loadConfig();
+  // 旧 musicdl 进程上报的启用列表与 .env 不一致：仅加载列表不能覆盖配置。
+  enqueue("/app/fnmusic-ext/api/platforms", {
+    enabled: ["MiguMusicClient"],
+    registered: ["MiguMusicClient", "KuwoMusicClient"],
+  });
+  await global.loadPlatforms(false);
+  const untouched = global.collectConfig();
+  assert.ok(!("FNMUSIC_ONLINE_SOURCES" in untouched));
+  assert.ok(!("MUSICDL_SOURCES" in untouched));
+
+  // 用户明确勾选一个平台后才提交，两个联动键都带上完整启用集合。
+  chips[1].dispatch("click");
+  const edited = global.collectConfig();
+  assert.strictEqual(edited.FNMUSIC_ONLINE_SOURCES, "MiguMusicClient,KuwoMusicClient");
+  assert.strictEqual(edited.MUSICDL_SOURCES, "MiguMusicClient,KuwoMusicClient");
+
+  enqueue("/app/fnmusic-ext/api/config", {
+    values: { ...cfgValues, FNMUSIC_ONLINE_SOURCES: "MiguMusicClient,KuwoMusicClient" },
+    changed: ["FNMUSIC_ONLINE_SOURCES", "MUSICDL_SOURCES"], actions: [], complete: true,
+  });
+  await global.saveConfig();
+  const put = fetchCalls.find((c) => c.method === "PUT");
+  assert.ok(put);
+  assert.deepStrictEqual(
+    new Set(JSON.parse(put.body).values.FNMUSIC_ONLINE_SOURCES.split(",")),
+    new Set(["MiguMusicClient", "KuwoMusicClient"]),
+  );
+  const afterSave = global.collectConfig();
+  assert.ok(!("FNMUSIC_ONLINE_SOURCES" in afterSave), "保存成功后应清掉平台脏标记");
+  assert.ok(!("MUSICDL_SOURCES" in afterSave));
+});
+
 /* ------------------------------------------------ 运行 --------------------- */
 (async () => {
   let failed = 0;

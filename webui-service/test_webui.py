@@ -1106,6 +1106,41 @@ def test_musicdl_platform_change_restarts_process(env_file, svctl):
     assert "MUSICDL_SOURCES='KuwoMusicClient'" in text or "MUSICDL_SOURCES" in text
 
 
+def test_music_bridge_save_skips_legacy_process_and_locks_provider(env_file, svctl):
+    """外部 Music 桥接生效时，改平台只写 .env，不重启旧 musicdl、不允许切回旧源。"""
+    env_file.write_text(
+        BASE_ENV.replace("FNMUSIC_NETEASE_ENABLED='true'", "FNMUSIC_NETEASE_ENABLED='false'")
+        .replace("FNMUSIC_MUSICDL_ENABLED='false'", "FNMUSIC_MUSICDL_ENABLED='true'")
+        + "FNMUSIC_MUSICDL_URL='http://127.0.0.1:8769'\n"
+        + "FNMUSIC_MUSICDL_EXTERNAL='true'\n"
+        + "FNMUSIC_ONLINE_SOURCES='KuwoMusicClient,MiguMusicClient'\n",
+        encoding="utf-8",
+    )
+    assert webui.music_bridge_mode(webui.read_env())
+    with authed_client() as client:
+        r = client.put("/api/config", json={"values": {
+            "FNMUSIC_ONLINE_SOURCES": "KuwoMusicClient",
+            "MUSICDL_SOURCES": "KuwoMusicClient",
+        }})
+        assert r.status_code == 200, r.text
+        assert ("restart", "musicdl") not in svctl.calls
+        assert ("start", "musicdl") not in svctl.calls
+        assert webui.read_env()["FNMUSIC_ONLINE_SOURCES"] == "KuwoMusicClient"
+
+        blocked = client.put("/api/config", json={"values": {
+            "FNMUSIC_NETEASE_ENABLED": "true",
+            "FNMUSIC_MUSICDL_ENABLED": "false",
+        }})
+        assert blocked.status_code == 409
+        assert blocked.json()["category"] == "bridge_locked"
+        assert webui.current_provider(webui.read_env()) == "musicdl"
+
+        preview = client.post("/api/preview", json={"provider": "netease"})
+        assert preview.status_code == 409
+        assert preview.json()["category"] == "bridge_locked"
+        assert not any(call[0] == "start" and call[1] in ("musicdl", "netease") for call in svctl.calls)
+
+
 # ------------------------------------------------------------------ lx 换源回路 ---
 
 def test_lx_url_change_confirms_initialization_and_derives_sources(env_file, svctl, monkeypatch):

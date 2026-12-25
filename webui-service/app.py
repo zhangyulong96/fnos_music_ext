@@ -322,6 +322,13 @@ def current_provider(values: dict[str, str]) -> str:
     return ""
 
 
+def music_bridge_mode(values: dict[str, str] | None = None) -> bool:
+    """外部 Music 音源接管在线搜索时，旧 musicdl/netease/lx 进程不再由 WebUI 管理。"""
+    env = read_env() if values is None else values
+    return str(env.get("FNMUSIC_MUSICDL_EXTERNAL") or "").strip().lower() in (
+        "true", "1", "yes", "on")
+
+
 def write_env(updates: dict[str, str]) -> list[str]:
     timeout = _save_remaining(1.0) if _config_save_deadline.get() is not None else None
     with env_file_lock(ENV_PATH, timeout=timeout):
@@ -910,6 +917,9 @@ async def _reconcile_musicbox_resident(client: "httpx.AsyncClient", values: dict
     - 常驻不生效且进程在跑：停止释放内存（需求：取消勾选后节省内存）。
     warn=True 时（本次保存涉及常驻/切源）把未登录告警写进响应 actions。
     """
+    if music_bridge_mode(values):
+        _resident_state["active"] = False
+        return
     provider = current_provider(values)
     if provider in ("netease", "musicbox"):
         _resident_state["active"] = False
@@ -1914,6 +1924,9 @@ async def api_preview(body: PreviewBody, request: Request):
     provider = body.provider
     if provider not in PROVIDERS:
         raise HTTPException(status_code=400, detail="provider 必须是 musicdl/netease/musicbox/lxmusic 之一")
+    if music_bridge_mode():
+        return JSONResponse(content={"ok": False, "category": "bridge_locked",
+                                     "error": "当前由外部 Music 音源提供在线搜索，旧音源预览已停用"}, status_code=409)
     if provider == "lxmusic":
         enabled = current_provider(read_env()) == provider
         ready = await _lx_ensure_ready(request, preview=not enabled)
@@ -2341,6 +2354,11 @@ async def _save_config(body: ConfigBody, request: Request, result: dict):
 
     after_preview = dict(before)
     after_preview.update(updates)
+    bridge_mode = music_bridge_mode(before)
+    if bridge_mode and current_provider(after_preview) != "musicdl":
+        return JSONResponse(status_code=409, content={
+            "ok": False, "category": "bridge_locked",
+            "error": "当前由外部 Music 音源提供在线搜索，旧音源已停用"})
     lx_provider = current_provider(after_preview) == "lxmusic"
 
     actions = result["actions"]
@@ -2383,36 +2401,40 @@ async def _save_config(body: ConfigBody, request: Request, result: dict):
     result["changed"] = changed
     result["ignored_keys"] = ignored_keys
 
-    # 音源切换（先停旧再起新）
-    if old_provider != new_provider:
-        actions.extend(await run_in_threadpool(
-            switch_provider_process, old_provider, "" if new_provider == "lxmusic" else new_provider,
-            keep_musicbox=resident_keep))
-    elif new_provider == "musicdl" and (
-        "FNMUSIC_ONLINE_SOURCES" in changed or "MUSICDL_SOURCES" in changed
-    ):
-        code, out = await run_in_threadpool(supervisorctl, "restart", "musicdl")
-        actions.append({"kind": "process", "program": "musicdl", "op": "restart",
-                        "ok": code == 0, "error": "" if code == 0 else out})
+    if bridge_mode:
+        # 外部 Music 桥接接管在线音源：不切/不重启旧进程，也不拉起网易常驻进程。
+        logger.info("[bridge] 外部 Music 音源模式：跳过旧音源进程操作")
+    else:
+        # 音源切换（先停旧再起新）
+        if old_provider != new_provider:
+            actions.extend(await run_in_threadpool(
+                switch_provider_process, old_provider, "" if new_provider == "lxmusic" else new_provider,
+                keep_musicbox=resident_keep))
+        elif new_provider == "musicdl" and (
+            "FNMUSIC_ONLINE_SOURCES" in changed or "MUSICDL_SOURCES" in changed
+        ):
+            code, out = await run_in_threadpool(supervisorctl, "restart", "musicdl")
+            actions.append({"kind": "process", "program": "musicdl", "op": "restart",
+                            "ok": code == 0, "error": "" if code == 0 else out})
 
-    # 预览收尾：保存启用的转正常驻，其余预览进程立即停止（常驻生效时保留 musicbox）
-    actions.extend(await run_in_threadpool(preview_reconcile_after_save, keep_musicbox=resident_keep))
+        # 预览收尾：保存启用的转正常驻，其余预览进程立即停止（常驻生效时保留 musicbox）
+        actions.extend(await run_in_threadpool(preview_reconcile_after_save, keep_musicbox=resident_keep))
 
-    # 网易云歌单常驻对账收口：切源保留的进程验证登录、开启/关闭/自愈拉起
-    resident_keys = {_RESIDENT_FLAG, "FNMUSIC_NETEASE_MY_PLAYLISTS",
-                      "FNMUSIC_PUBLIC_PLAYLISTS_ENABLED", "FNMUSIC_PUBLIC_PLAYLISTS_SYNC_ALL",
-                      "FNMUSIC_PUBLIC_PLAYLISTS_SELECTION", "FNMUSIC_PUBLIC_PLAYLISTS_BY_USER"}
-    resident_needed = (old_provider != new_provider or resident_keys & set(changed)
-                       or resident_keys & set(updates) and not _resident_state["active"])
-    if new_provider not in ("netease", "musicbox") and resident_keep and not resident_needed:
-        # 常驻正常时不重复校验登录；进程意外退出仍保留原有自愈能力。
-        resident_needed = not await run_in_threadpool(_musicbox_proc_running)
-    if new_provider not in ("netease", "musicbox") and resident_needed:
-        await _reconcile_musicbox_resident(
-            client, after, actions,
-            warn=bool({_RESIDENT_FLAG, "FNMUSIC_NETEASE_MY_PLAYLISTS"} & set(updates)
-                      or old_provider != new_provider),
-        )
+        # 网易云歌单常驻对账收口：切源保留的进程验证登录、开启/关闭/自愈拉起
+        resident_keys = {_RESIDENT_FLAG, "FNMUSIC_NETEASE_MY_PLAYLISTS",
+                          "FNMUSIC_PUBLIC_PLAYLISTS_ENABLED", "FNMUSIC_PUBLIC_PLAYLISTS_SYNC_ALL",
+                          "FNMUSIC_PUBLIC_PLAYLISTS_SELECTION", "FNMUSIC_PUBLIC_PLAYLISTS_BY_USER"}
+        resident_needed = (old_provider != new_provider or resident_keys & set(changed)
+                           or resident_keys & set(updates) and not _resident_state["active"])
+        if new_provider not in ("netease", "musicbox") and resident_keep and not resident_needed:
+            # 常驻正常时不重复校验登录；进程意外退出仍保留原有自愈能力。
+            resident_needed = not await run_in_threadpool(_musicbox_proc_running)
+        if new_provider not in ("netease", "musicbox") and resident_needed:
+            await _reconcile_musicbox_resident(
+                client, after, actions,
+                warn=bool({_RESIDENT_FLAG, "FNMUSIC_NETEASE_MY_PLAYLISTS"} & set(updates)
+                          or old_provider != new_provider),
+            )
 
     restart_keys = [k for k in changed if SCHEMA.get(k, {}).get("reload") == "restart"]
     result.update(restart_keys=restart_keys, complete=not warnings and all(a["ok"] for a in actions),

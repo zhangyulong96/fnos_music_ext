@@ -38,6 +38,7 @@ let scanAdminDeviceIdDirty = false;
 let scanAdminPasswordDirty = false;
 let scanAdminPasswordClear = false;
 let platforms = { enabled: [], registered: [] };
+let platformsDirty = false; // 只在用户改过 musicdl 平台时提交，避免普通保存用旧服务列表覆盖音源
 let dirty = false;
 let editRevision = 0;
 let currentPage = "overview";
@@ -819,6 +820,7 @@ async function loadConfig(timeoutMs = 0) {
   const mismatch = Boolean(expectedBuild && apiBuild && expectedBuild !== apiBuild)
     || Boolean(expectedBuild && !apiBuild);
   $("#webui-build-mismatch").hidden = !mismatch;
+  platformsDirty = false;
   applyConfigToForm();
   clearDirty();
   if (configSchema.FNMUSIC_PUBLIC_PLAYLISTS_BY_USER || configSchema[NETEASE_RECIPIENTS_KEY]) {
@@ -1135,7 +1137,7 @@ function collectConfig() {
     throw new Error("歌曲缓存目录与下载目录不能相同或互为父子目录");
   }
   validateUserStoragePatch(values);
-  if (provider === "musicdl") {
+  if (provider === "musicdl" && platformsDirty) {
     values.FNMUSIC_ONLINE_SOURCES = platforms.enabled.join(",");
     values.MUSICDL_SOURCES = platforms.enabled.join(",");
   }
@@ -1300,6 +1302,7 @@ async function saveConfig() {
         scanAdminPasswordConfigured = Boolean(result.scan_admin_password_configured);
       }
       applyConfigToForm();
+      platformsDirty = false;
       clearDirty();
     } else {
       // 兼容旧后端；配置回读仍使用本次剩余预算。
@@ -1420,6 +1423,7 @@ function renderPlatformChips() {
       if (set.has(p)) { set.delete(p); chip.classList.remove("on"); }
       else { set.add(p); chip.classList.add("on"); }
       platforms.enabled = Array.from(set);
+      platformsDirty = true;
       markDirty("musicdl 平台已修改");
     }));
 }
@@ -1483,6 +1487,7 @@ function renderPlatformTestTable(results) {
       const set = new Set(platforms.enabled);
       if (set.has(p)) set.delete(p); else set.add(p);
       platforms.enabled = Array.from(set);
+      platformsDirty = true;
       renderPlatformChips();
       renderPlatformTestTable(platformTestJob ? platformTestJob.results : results);
       markDirty("musicdl 平台已修改");
@@ -1600,6 +1605,7 @@ $("#platform-test-enable-ok").addEventListener("click", () => {
   const set = new Set(platforms.enabled);
   okPlatforms.forEach((p) => set.add(p));
   platforms.enabled = Array.from(set);
+  platformsDirty = true;
   renderPlatformChips();
   renderPlatformTestTable(platformTestJob ? platformTestJob.results : []);
   markDirty("已启用测试成功的平台");
@@ -1609,6 +1615,7 @@ $("#platform-test-disable-fail").addEventListener("click", () => {
   const set = new Set(platforms.enabled);
   failPlatforms.forEach((p) => set.delete(p));
   platforms.enabled = Array.from(set);
+  platformsDirty = true;
   renderPlatformChips();
   renderPlatformTestTable(platformTestJob ? platformTestJob.results : []);
   markDirty("已关闭测试失败的平台");
@@ -1616,12 +1623,14 @@ $("#platform-test-disable-fail").addEventListener("click", () => {
 $("#platform-test-enable-all").addEventListener("click", () => {
   const all = platformTestJob ? platformTestJob.results.map((r) => r.platform) : platforms.registered;
   platforms.enabled = Array.from(new Set(all));
+  platformsDirty = true;
   renderPlatformChips();
   renderPlatformTestTable(platformTestJob ? platformTestJob.results : []);
   markDirty("已启用全部测试平台");
 });
 $("#platform-test-disable-all").addEventListener("click", () => {
   platforms.enabled = [];
+  platformsDirty = true;
   renderPlatformChips();
   renderPlatformTestTable(platformTestJob ? platformTestJob.results : []);
   markDirty("已停用全部平台");

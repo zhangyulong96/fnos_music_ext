@@ -142,7 +142,10 @@ wait_ready() {
 }
 
 # 三选一音源：只启动 .env 选中的那个（多开视为异常，全部忽略只取第一个命中）
-if [ "$(env_flag FNMUSIC_MUSICDL_ENABLED)" = "true" ]; then
+# 外部 Music 音源接管时（代理指向 music-bridge），旧三源全部不启动。
+if [ "$(env_flag FNMUSIC_MUSICDL_EXTERNAL)" = "true" ]; then
+    log "外部 Music 音源接管在线搜索，跳过旧音源进程"
+elif [ "$(env_flag FNMUSIC_MUSICDL_ENABLED)" = "true" ]; then
     start_prog musicdl
 elif [ "$(env_flag FNMUSIC_NETEASE_ENABLED)" = "true" ]; then
     start_prog netease
@@ -198,7 +201,8 @@ except (ValueError, TypeError, OSError):
 sys.exit(0 if needed else 1)' "$ENV_FILE" "$(dirname "$0")/.."
 }
 
-if [ "$(env_flag FNMUSIC_NETEASE_ENABLED)" != "true" ] \
+if [ "$(env_flag FNMUSIC_MUSICDL_EXTERNAL)" != "true" ] \
+   && [ "$(env_flag FNMUSIC_NETEASE_ENABLED)" != "true" ] \
    && [ "$(env_flag FNMUSIC_NETEASE_PLAYLIST_RESIDENT)" = "true" ] \
    && { public_netease_selected \
         || { [ "$(env_flag FNMUSIC_NETEASE_MY_PLAYLISTS)" = "true" ] && netease_cookie_present; }; }; then
