@@ -36,6 +36,27 @@ def test_canonical_id_is_a_noop(tmp_path):
     assert path.read_bytes() == b"fnmusic-ext"
 
 
+def test_renames_service_template_and_stays_idempotent(tmp_path):
+    unit = tmp_path / "fnmusic-ext.service"
+    unit.write_text(
+        "Description=fnmusic-ext service\nExecStart=/bin/systemctl restart fnmusic-ext.service\n",
+        encoding="utf-8",
+    )
+    script = tmp_path / "extend.sh"
+    script.write_text("sudo systemctl restart fnmusic-ext.service\n", encoding="utf-8")
+
+    scanned, changed = apply_app_id.rewrite_paths([tmp_path], "fnmusic-ext-fork")
+    renamed = tmp_path / "fnmusic-ext-fork.service"
+    assert scanned == 2 and changed == 2
+    assert not unit.exists() and renamed.is_file()
+    assert "fnmusic-ext-fork.service" in renamed.read_text(encoding="utf-8")
+    assert "fnmusic-ext-fork.service" in script.read_text(encoding="utf-8")
+
+    assert apply_app_id.rewrite_paths([tmp_path], "fnmusic-ext-fork") == (2, 0)
+    assert renamed.is_file() and not unit.exists()
+    assert "fnmusic-ext-fork-fork" not in renamed.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("bad", ["FnmExt", "fnmusic_ext", "-fnmusic", "fnmusic-", "a", ""])
 def test_rejects_invalid_app_id(bad):
     with pytest.raises(ValueError):

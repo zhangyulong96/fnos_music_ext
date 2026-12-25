@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rename fnmusic-ext to an independent App Center id in staged package files."""
+"""Rename fnmusic-ext to an independent App Center id in staged package files and paths."""
 
 from __future__ import annotations
 
@@ -42,17 +42,32 @@ def rewrite_paths(paths: list[Path], app_id: str) -> tuple[int, int]:
             return
         scanned += 1
         data = path.read_bytes()
+        rename_unit = path.name == "fnmusic-ext.service" and app_id != CANONICAL_APP_ID
+
+        def rename_service_template() -> None:
+            if not rename_unit:
+                return
+            destination = path.with_name(f"{app_id}.service")
+            if destination.exists():
+                raise ValueError(f"无法重命名 unit 模板，目标已存在: {destination}")
+            path.rename(destination)
+
         if b"\x00" in data[:4096] or old not in data:
+            rename_service_template()
             return
         if app_id != CANONICAL_APP_ID and new in data:
             # 已改名的文件再次处理时跳过；同时混有两套 id 则说明构建输入有歧义。
             if old not in data.replace(new, b""):
+                rename_service_template()
                 return
             raise ValueError(f"文件同时包含 {CANONICAL_APP_ID} 与 {app_id}: {path}")
         updated = data.replace(old, new)
         if updated != data:
             path.write_bytes(updated)
             changed += 1
+        # 文件内容中的 unit 名已经替换；模板文件名也必须同步，否则 fork 包的
+        # takeover render-unit 会仍去找 fnmusic-ext.service 而报 FileNotFoundError。
+        rename_service_template()
 
     for root in paths:
         visit(root)
