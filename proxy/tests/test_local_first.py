@@ -964,3 +964,61 @@ def test_chart_dup_report_maintenance_endpoint(env, monkeypatch):
     assert status == 200 and payload["ok"] is True
     assert payload["total_tracks"] == 1 and payload["matched_count"] == 1
     assert payload["charts"][0]["items"][0]["local_path"] == path
+
+
+def test_batch_cache_serves_play_without_db_query(env, monkeypatch):
+    """点榜单批量对照后，播放直接命中 O(1) 缓存，不再逐首扫库。"""
+    path, wav_bytes = _seed_library_song(env)
+    needles = {GUID_KUWO: ("晴天", "周杰伦", "叶惠美"),
+               GUID_WY: ("晴天", "其他歌手", "叶惠美")}
+    matches = localmatch.resolve_many(needles, CONF["music_db"])
+    assert set(matches) == {GUID_KUWO}
+    meta = {GUID_KUWO: {"title": "晴天", "artist": "周杰伦", "album": "叶惠美", "cover_url": ""}}
+    assert localmatch.cache_batch(needles, matches, meta, db_path=CONF["music_db"]) == (1, 1)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("cached hit must not re-query the library")
+
+    monkeypatch.setattr(localmatch, "resolve_in_library", forbidden)
+    hit = localmatch.resolve_guid(GUID_KUWO, lambda: ("晴天", "周杰伦", "叶惠美"), CONF["music_db"])
+    assert hit and hit["path"] == path and hit["meta"]["artist"] == "周杰伦"
+    assert localmatch.resolve_guid(GUID_WY, lambda: ("晴天", "其他歌手", "叶惠美"), CONF["music_db"]) is None
+    with TestClient(app) as client:
+        assert client.get("/music/api/v1/track/stream", params={"guid": GUID_KUWO}).content == wav_bytes
+        meta_resp = client.get("/music/api/v1/track/metadata", params={"guid": GUID_KUWO})
+    assert meta_resp.status_code == 200
+    assert path in meta_resp.text
+    assert not env["musicdl"]
+
+
+def test_mark_local_hint_populates_play_cache(env):
+    """榜单/歌单批量对照必须以在线 guid 写缓存，点播与预热才能 O(1) 命中。"""
+    path, _ = _seed_library_song(env)
+    objs = [{"guid": GUID_KUWO, "title": "晴天", "artist": "周杰伦",
+             "album": {"name": "叶惠美"}}]
+    appmod.register_online_meta(objs)
+    assert asyncio.run(appmod.mark_local_hint_on_tracks(objs)) == 1
+    hit = localmatch.cached_hit(GUID_KUWO)
+    assert hit and hit["path"] == path
+    assert hit["meta"]["artist"] == "周杰伦"
+    appmod._schedule_local_prewarm(objs)
+
+
+def test_probe_timeout_does_not_fault_local_play(env, monkeypatch):
+    """探测瞬时超时不能记 5 分钟故障：本地文件仍可直接拉流播放。"""
+    path, wav_bytes = _seed_library_song(env)
+    _write_recommend_cache(env, GUID_KUWO)
+    monkeypatch.setattr(localmatch, "PROBE_TIMEOUT_S", 0.01)
+    real_probe = localmatch.probe_audio
+
+    def slow_probe(match):
+        time.sleep(0.06)
+        return real_probe(match)
+
+    monkeypatch.setattr(localmatch, "probe_audio", slow_probe)
+    with TestClient(app) as client:
+        resp = client.get(f"/music/api/v1/track/stream?guid={GUID_KUWO}")
+    assert resp.status_code == 200 and resp.content == wav_bytes
+    assert not env["musicdl"]
+    assert not localmatch.fault_active(GUID_KUWO, {"path": path,
+           "size": os.path.getsize(path), "mtime": os.path.getmtime(path)})

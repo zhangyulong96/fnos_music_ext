@@ -12117,12 +12117,28 @@ async def mark_local_hint_on_tracks(objs: list) -> int:
     匹配键用列表下标合成。
     """
     db_path = str(CONF.get("music_db") or dailyrec.music_db_path())
-    indexed = [(str(i), obj) for i, obj in enumerate(objs or []) if isinstance(obj, dict)]
+    # 用在线 guid 作缓存键，播放/元数据端点才能 O(1) 命中批量对照结果；
+    # 榜单缓存条目可能没有 guid，退化为列表下标供即时提示（不写播放缓存）。
+    indexed = [((str(obj.get("guid") or "") if str(obj.get("guid") or "").startswith("online:")
+                 else str(i)), obj)
+               for i, obj in enumerate(objs or []) if isinstance(obj, dict)]
     needles = {key: _local_hint_needle(obj) for key, obj in indexed}
     try:
         matches = await asyncio.to_thread(localmatch.resolve_many, needles, db_path)
     except Exception:  # noqa: BLE001 — 提示是增强，不能影响曲目列表
         return 0
+    meta_by_key = {}
+    for key, obj in indexed:
+        g = str(obj.get("guid") or "")
+        if g.startswith("online:"):
+            title, artist, album = _local_hint_needle(obj)
+            meta_by_key[key] = {
+                "title": str(obj.get("title") or title or ""),
+                "artist": artist,
+                "album": album,
+                "cover_url": str(obj.get("coverUrl") or obj.get("cover_url") or ""),
+            }
+    localmatch.cache_batch(needles, matches, meta_by_key, db_path=db_path)
     hits = 0
     for key, obj in indexed:
         for field in ("title", "name"):
@@ -12164,6 +12180,7 @@ async def resolve_local_play(request: Request, guid: str, *, probe: bool = True)
     """本地优先解析：曲库匹配 → 故障指纹检查 →（可选）音轨探测；失败返回 None。
 
     数据库缺失/异常不阻断：直接返回 None 走在线链路。
+    探测超时属于瞬时 I/O 抖动，不记故障指纹：交由拉流首块预检兜底。
     """
     if not is_online_guid(guid):
         return None
@@ -12176,7 +12193,15 @@ async def resolve_local_play(request: Request, guid: str, *, probe: bool = True)
         fn_diag(logger, "local_first_skip_fault", guid=guid)
         return None
     if probe:
-        probed = await localmatch.probe_audio_async(match)
+        try:
+            probed = await localmatch.probe_audio_async(match, strict=True)
+        except asyncio.TimeoutError:
+            fn_diag(logger, "local_first_probe_timeout", guid=guid)
+            try:
+                probed = await localmatch.probe_audio_async(match, timeout=8.0, strict=True)
+            except asyncio.TimeoutError:
+                fn_diag(logger, "local_first_probe_retry_timeout", guid=guid)
+                return match
         if probed is None:
             localmatch.record_fault(guid, match, "probe failed")
             fn_diag(logger, "local_first_fault", guid=guid, reason="probe")
@@ -16025,6 +16050,40 @@ def _schedule_chart_warmup(request: Request, objs: list[dict]) -> None:
         pass
 
 
+def _schedule_local_prewarm(objs: list[dict]) -> None:
+    """点进榜单/歌单后后台预热整单本地对照的探测规格，不阻塞列表响应。
+
+    mark_local_hint_on_tracks 已把整单对照结果写入 localmatch 正/阴性缓存，
+    这里补做音轨探测缓存（有界并发），使点播与歌曲信息弹窗都能 O(1) 命中。
+    预热探测失败绝不记故障指纹，避免瞬时 I/O 抖动导致跳过本地。
+    """
+    matches = [localmatch.cached_hit(str(obj.get("guid") or ""))
+               for obj in (objs or []) if isinstance(obj, dict)]
+    matches = [m for m in matches if m is not None]
+    if not matches:
+        return
+
+    async def _run():
+        sem = asyncio.Semaphore(4)
+
+        async def _one(match):
+            async with sem:
+                try:
+                    await asyncio.to_thread(localmatch.probe_audio, match)
+                except Exception:  # noqa: BLE001 — 后台预热不影响播放
+                    pass
+
+        try:
+            await asyncio.gather(*(_one(m) for m in matches[:100]))
+        except Exception as exc:
+            logger.debug("local prewarm failed: %s", exc)
+
+    try:
+        asyncio.get_running_loop().create_task(_run())
+    except RuntimeError:
+        pass
+
+
 @app.get("/music/api/v1/track/playlist-detail/list")
 
 async def playlist_track_list(request: Request):
@@ -16057,6 +16116,7 @@ async def playlist_track_list(request: Request):
                 objs = [build_online_track(it) for it in tracks]
                 register_online_meta(objs)
                 await mark_local_hint_on_tracks(objs)
+        _schedule_local_prewarm(objs)
         try:
             page = max(int(request.query_params.get("page") or 1), 1)
         except (TypeError, ValueError):
@@ -16094,6 +16154,8 @@ async def playlist_track_list(request: Request):
             logger.warning("public playlist track list failed (%s): %s", guid, e)
             return JSONResponse(content={"code": -1, "msg": "public playlist load failed", "data": None})
         register_online_meta(tracks)
+        await mark_local_hint_on_tracks(tracks)
+        _schedule_local_prewarm(tracks)
         try:
             page = max(int(request.query_params.get("page") or 1), 1)
         except (TypeError, ValueError):
@@ -16130,6 +16192,8 @@ async def playlist_track_list(request: Request):
             await nmpl.load_tracks(get_netease_client(request.app), nm_pl_id, build_online_track)
         )
         register_online_meta(tracks)
+        await mark_local_hint_on_tracks(tracks)
+        _schedule_local_prewarm(tracks)
         try:
             page = max(int(request.query_params.get("page") or 1), 1)
         except (TypeError, ValueError):

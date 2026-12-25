@@ -26,6 +26,7 @@ _MISSES: dict[str, float] = {}
 _FAULTS: dict[str, tuple[str, int, float, float]] = {}   # guid -> (path, size, mtime, until)
 _SERVED: dict[str, tuple[str, int, float, float]] = {}   # guid -> (path, size, mtime, until)
 _PROBE_OK: dict[tuple[str, int, float], dict] = {}
+_DB_STAMP: dict[str, tuple] = {}          # db_path -> (size, mtime_ns, wal, shm)
 
 # 歌手分隔符：中西文常见并列写法；& 不拆（乐队名常含 &，误拆会造成错误命中）
 _ARTIST_SPLIT_RE = re.compile(
@@ -99,6 +100,30 @@ def _readable_audio_file(path: str) -> tuple[int, float] | None:
         return None
 
 
+def _db_stamp(db_path: str) -> tuple | None:
+    """曲库文件指纹（含 WAL/SHM），用于判断后台对照缓存是否已过期。"""
+    parts = []
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            st = os.stat(f"{db_path}{suffix}")
+            parts.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            parts.append(None)
+    return tuple(parts) if parts[0] is not None else None
+
+
+def _db_changed(db_path: str) -> bool:
+    """曲库被软删除/重建/移除时立即作废对照缓存，避免删歌后仍播旧命中。"""
+    stamp = _db_stamp(db_path)
+    with _LOCK:
+        changed = _DB_STAMP.get(db_path) != stamp
+        if changed:
+            _DB_STAMP[db_path] = stamp
+            _HITS.clear()
+            _MISSES.clear()
+        return changed
+
+
 def _select_candidate(rows: list[dict], needle_title: str, needle_artists: frozenset[str],
                       needle_album: str) -> dict | None:
     """Python 侧精确复核（规范化相等 + 完整歌手集合），再按专辑优先/ID 降序选择。"""
@@ -168,18 +193,22 @@ def resolve_guid(guid: str, needle_fn, db_path: str) -> "dict | None":
     命中结果附带触发匹配的在线元数据 meta，供元数据端点零网络重建展示信息。
     """
     now = time.monotonic()
+    _db_changed(db_path)
     with _LOCK:
         hit = _HITS.get(guid)
         if hit and now < hit[1]:
             current = _readable_audio_file(hit[0]["path"])
-            # Re-query flags and candidate ordering as the read-only DB may change.
             if current is None:
                 if len(_FAULTS) > _ENTRY_CAP:
                     _FAULTS.clear()
                 _FAULTS[guid] = (hit[0]["path"], hit[0]["size"], hit[0]["mtime"],
                                  now + FAULT_TTL_S)
+                _HITS.pop(guid, None)
+                return None
+            # 指纹未变直接复用批量对照缓存；文件被替换则重查曲库。
+            if current == (hit[0]["size"], hit[0]["mtime"]):
+                return dict(hit[0])
             _HITS.pop(guid, None)
-            _MISSES.pop(guid, None)
         if guid not in _FAULTS and guid in _MISSES and now < _MISSES[guid]:
             return None
     meta = {}
@@ -217,7 +246,58 @@ def resolve_guid(guid: str, needle_fn, db_path: str) -> "dict | None":
             _HITS.pop(guid, None)
             if len(_MISSES) > _ENTRY_CAP:
                 _MISSES.clear()
+        if db_path:
+            _DB_STAMP[db_path] = _db_stamp(db_path)
     return dict(match) if match else None
+
+
+def cache_batch(needles: dict[str, tuple[str, str, str]],
+                matches: dict[str, dict],
+                meta_by_key: dict[str, dict] | None = None,
+                db_path: str = "") -> tuple[int, int]:
+    """把单次批量本地对照结果写入命中/阴性缓存，播放时 O(1) 取用、不再查库。
+
+    仅登记 online: guid；榜单缓存条目无 guid 时仍由 resolve_many 负责即时提示。
+    """
+    now = time.monotonic()
+    hits = misses = 0
+    with _LOCK:
+        for key in needles:
+            guid = str(key or "")
+            if not guid.startswith("online:"):
+                continue
+            match = matches.get(key)
+            if match is not None:
+                entry = dict(match)
+                if meta_by_key and key in meta_by_key:
+                    entry["meta"] = dict(meta_by_key[key])
+                _HITS[guid] = (entry, now + HIT_TTL_S)
+                _MISSES.pop(guid, None)
+                hits += 1
+            else:
+                _MISSES[guid] = now + MISS_TTL_S
+                _HITS.pop(guid, None)
+                misses += 1
+        if len(_HITS) > _ENTRY_CAP:
+            _HITS.clear()
+        if len(_MISSES) > _ENTRY_CAP:
+            _MISSES.clear()
+        if db_path:
+            _DB_STAMP[db_path] = _db_stamp(db_path)
+    return hits, misses
+
+
+def cached_hit(guid: str) -> "dict | None":
+    """读取批量对照缓存中仍有效的命中（后台探测预热用）。"""
+    now = time.monotonic()
+    with _LOCK:
+        entry = _HITS.get(guid)
+    if not entry or now >= entry[1]:
+        return None
+    match = entry[0]
+    if _readable_audio_file(match.get("path") or "") != (match.get("size"), match.get("mtime")):
+        return None
+    return dict(match)
 
 
 def resolve_many(needles: dict[str, tuple[str, str, str]], db_path: str) -> dict[str, dict]:
@@ -449,12 +529,21 @@ def probe_audio(match: dict) -> "dict | None":
     return result
 
 
-async def probe_audio_async(match: dict) -> "dict | None":
-    """带 2 秒上限的异步探测（超时按失败处理，线程自然结束不强杀）。"""
+async def probe_audio_async(match: dict, *, timeout: float | None = None,
+                            strict: bool = False) -> "dict | None":
+    """带上限的异步探测（默认 2 秒，超时按失败处理，线程自然结束不强杀）。
+
+    strict=True 时把超时抛给调用方，便于把瞬时 I/O 抖动与损坏文件区分开。
+    """
     try:
         return await asyncio.wait_for(
-            asyncio.to_thread(probe_audio, match), timeout=PROBE_TIMEOUT_S)
-    except Exception:  # noqa: BLE001 — 超时/线程异常均按探测失败处理
+            asyncio.to_thread(probe_audio, match),
+            timeout=PROBE_TIMEOUT_S if timeout is None else timeout)
+    except asyncio.TimeoutError:
+        if strict:
+            raise
+        return None
+    except Exception:  # noqa: BLE001 — 线程异常均按探测失败处理
         return None
 
 
@@ -465,4 +554,5 @@ def reset_caches() -> None:
         _MISSES.clear()
         _FAULTS.clear()
         _SERVED.clear()
+        _DB_STAMP.clear()
     _PROBE_OK.clear()
