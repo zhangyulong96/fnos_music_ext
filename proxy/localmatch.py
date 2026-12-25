@@ -298,6 +298,9 @@ def dup_report(charts: list, db_path: str) -> dict:
             for tag in ("[本地已有] ", "[VIP] "):
                 if title.startswith(tag):
                     title = title[len(tag):]
+            hint = re.match(r"^\[[a-z0-9]+ \d+kbps\] ", title)
+            if hint:
+                title = title[hint.end():]
             artist = str(item.get("artist") or "")
             if not artist and isinstance(item.get("artists"), list):
                 artist = "\x1f".join(str(x.get("name") or "") for x in item["artists"]

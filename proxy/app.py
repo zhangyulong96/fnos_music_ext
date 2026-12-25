@@ -1844,6 +1844,9 @@ _SOURCE_TAG_VIP = "[VIP] "
 # 本地已有标记：在线曲目在官方曲库中存在可播同名同歌手文件时下发，
 # 与 VIP/来源标记一样由 strip_source_tag 在入库/命名/本地匹配前剥净。
 _SOURCE_TAG_LOCAL = "[本地已有] "
+# 本地命中展示标签改为「格式 + 平均码率」：[flac 986kbps] ，在线曲目没有码率，
+# 因此有码率数字即代表本地可播；老标签保留兼容剥离。
+_LOCAL_HINT_TAG_RE = re.compile(r"^\[([a-z0-9]+) (\d+)kbps\] ")
 
 # lx 搜索固定走平台官方接口（lxserver 内置 musicSdk），自定义源脚本仅参与播放链接解析，
 # 故逐曲归属 = 平台（item["lx_source"] / id "lx:<平台>:"）+ 脚本名（该平台唯一归属的
@@ -2031,13 +2034,44 @@ def strip_source_tag(title: str) -> str:
     candidates.sort(key=len, reverse=True)
     for _ in range(3):
         stripped = t
-        for tag in candidates:
-            if t.startswith(tag):
-                stripped = t[len(tag):]
-                break
+        hint = _LOCAL_HINT_TAG_RE.match(t)
+        if hint:
+            stripped = t[hint.end():]
+        else:
+            for tag in candidates:
+                if t.startswith(tag):
+                    stripped = t[len(tag):]
+                    break
         if stripped == t:
             break
         t = stripped
+    return t
+
+
+def local_hint_tag(match: dict, bitrate_bps: int | None = None) -> str:
+    """按本地文件生成「[格式 码率kbps] 」展示标签；码率优先取实测音频流值。"""
+    fmt = re.sub(r"[^a-z0-9]", "", str(match.get("ext") or "mp3").lower()) or "mp3"
+    kbps = 0
+    if bitrate_bps and bitrate_bps > 0:
+        kbps = int(round(float(bitrate_bps) / 1000.0))
+    else:
+        size = int(match.get("size") or 0)
+        try:
+            duration = float(match.get("duration_s") or 0)
+        except (TypeError, ValueError):
+            duration = 0.0
+        if size > 0 and duration > 0:
+            kbps = int(round(size * 8 / duration / 1000.0))
+    return f"[{fmt} {kbps}kbps] " if kbps > 0 else f"[{fmt}] "
+
+
+def _strip_local_hint_prefix(title: str) -> str:
+    t = str(title or "")
+    hint = _LOCAL_HINT_TAG_RE.match(t)
+    if hint:
+        return t[hint.end():]
+    if t.startswith(_SOURCE_TAG_LOCAL):
+        return t[len(_SOURCE_TAG_LOCAL):]
     return t
 
 
@@ -12076,10 +12110,11 @@ def _local_hint_needle(obj: dict) -> tuple[str, str, str]:
 
 
 async def mark_local_hint_on_tracks(objs: list) -> int:
-    """按与本地优先播放完全一致的匹配规则标注「本地已有」，返回命中数。
+    """按与本地优先播放完全一致的匹配规则标注本地「格式 + 码率」，返回命中数。
 
-    仅加展示前缀：title/name 同步，guid/身份不变；入库与本地匹配前经
-    strip_source_tag 剥净。匹配失败或曲库不可用静默跳过，不阻断列表下发。
+    仅加展示前缀（如 "[flac 986kbps] "）：title/name 同步，guid/身份不变；
+    入库与本地匹配前经 strip_source_tag 剥净。匹配失败或曲库不可用静默跳过，
+    不阻断列表下发。
     榜单缓存条目可能没有 guid，匹配键用列表下标合成。
     """
     db_path = str(CONF.get("music_db") or dailyrec.music_db_path())
@@ -12093,10 +12128,11 @@ async def mark_local_hint_on_tracks(objs: list) -> int:
     for key, obj in indexed:
         if key not in matches:
             continue
+        tag = local_hint_tag(matches[key])
         for field in ("title", "name"):
-            value = str(obj.get(field) or "")
-            if value and not value.startswith(_SOURCE_TAG_LOCAL):
-                obj[field] = _SOURCE_TAG_LOCAL + value
+            value = _strip_local_hint_prefix(str(obj.get(field) or ""))
+            if value:
+                obj[field] = tag + value
         hits += 1
     return hits
 
@@ -13477,9 +13513,9 @@ async def track_metadata(request: Request, subpath: str = ""):
                              "meta": _online_meta_for_request(request, guid) or {}}
     if local is not None:
         meta = local.get("meta") or {}
-        title = str(meta.get("title") or "")
-        if title and not title.startswith(_SOURCE_TAG_LOCAL):
-            title = _SOURCE_TAG_LOCAL + title
+        title = _strip_local_hint_prefix(str(meta.get("title") or ""))
+        if title:
+            title = local_hint_tag(local, (local.get("audio_spec") or {}).get("bitrate")) + title
         data = {
             "title": title,
             "artist": str(meta.get("artist") or ""),

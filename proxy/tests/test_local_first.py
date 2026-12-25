@@ -919,11 +919,15 @@ def test_mark_local_hint_on_tracks_keeps_guid_and_plays_local(env):
         {"guid": GUID_WY, "title": "晴天", "artist": "其他歌手", "album": "叶惠美"},
     ]
     assert asyncio.run(appmod.mark_local_hint_on_tracks(objs)) == 1
-    assert objs[0]["title"] == "[本地已有] 晴天"
-    assert objs[0]["name"] == "[本地已有] 晴天"
+    assert re.fullmatch(r"\[wav \d+kbps\] 晴天", objs[0]["title"])
+    assert objs[0]["title"] == objs[0]["name"]
+    assert "本地已有" not in objs[0]["title"]
+    assert asyncio.run(appmod.mark_local_hint_on_tracks(objs)) == 1
+    assert objs[0]["title"].count("kbps") == 1
     assert objs[0]["guid"] == GUID_KUWO
     assert objs[1]["title"] == "晴天"
     assert appmod.strip_source_tag(objs[0]["title"]) == "晴天"
+    assert appmod.local_hint_tag({"ext": "flac", "size": 40_000_000, "duration_s": 250}) == "[flac 1280kbps] "
     appmod.register_online_meta(objs)
     with TestClient(app) as client:
         assert client.get("/music/api/v1/track/stream", params={"guid": GUID_KUWO}).content == wav_bytes
