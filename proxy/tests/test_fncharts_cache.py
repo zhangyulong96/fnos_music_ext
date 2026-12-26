@@ -82,17 +82,46 @@ def test_qq_chart_cards_expose_cover_and_full_count(tmp_path, monkeypatch):
     raw = [{"title": f"曲{i}", "artist": "歌手", "chart_rank": i} for i in range(1, 101)]
 
     def fake_hot(topid):
+        time.sleep(0.4)
         fncharts._QQ_COVER_MAP[topid] = "http://y.gtimg.cn/music/photo_new/chart.jpg"
         return raw, "热歌"
 
     monkeypatch.setattr(fncharts, "_qq_hot", fake_hot)
     monkeypatch.setattr(fncharts, "_qq_match_worker", lambda *args: None)
     fake_guid = lambda real: ("f" * 32)
+    start = time.monotonic()
+    cards = fncharts.cards("u", "unused", fake_guid, enabled=["qq-hot"])
+    assert time.monotonic() - start < 0.2, "首页卡片不能同步等 QQ 榜单网络"
+    deadline = time.time() + 5
+    while fncharts.qq_chart_busy("qq-hot") and time.time() < deadline:
+        time.sleep(0.02)
     cards = fncharts.cards("u", "unused", fake_guid, enabled=["qq-hot"])
     card = next(c for c in cards if c["name"].startswith("QQ 巅峰榜"))
     assert card["coverId"] == "track_" + ("f" * 32)
     assert card["trackCount"] == 100
     assert fncharts.qq_cover_url("qq-hot") == "http://y.gtimg.cn/music/photo_new/chart.jpg"
+
+
+def test_qq_chart_snapshot_never_blocks_on_hot(tmp_path, monkeypatch):
+    """过期缓存刷新放进后台线程，请求路径只读快照，毫秒级返回。"""
+    _reset_maps()
+    monkeypatch.setattr(fncharts, "QQ_CHARTS_DIR", str(tmp_path / "qq_charts"))
+    fncharts._qq_chart_store("qq-top:26", "热歌", [{"title": "甲"}], [_track(1, "甲")])
+    path = fncharts._qq_chart_path("qq-top:26")
+    doc = json.loads(open(path, encoding="utf-8").read())
+    doc["ts"] = int(time.time() - fncharts._QQ_TTL - 10)
+    json.dump(doc, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+
+    def slow_hot(topid):
+        time.sleep(0.5)
+        return [{"title": "新歌", "artist": "歌手", "chart_rank": 1}], "热歌"
+
+    monkeypatch.setattr(fncharts, "_qq_hot", slow_hot)
+    monkeypatch.setattr(fncharts, "_qq_match_worker", lambda *args: None)
+    start = time.monotonic()
+    tracks, name = fncharts._qq_snapshot("qq-top:26")
+    assert time.monotonic() - start < 0.2
+    assert [t["title"] for t in tracks] == ["甲"] and name == "热歌"
 
 
 def test_qq_chart_stale_cache_kept_when_refresh_fails(tmp_path, monkeypatch):
@@ -181,3 +210,39 @@ def test_qq_chart_detail_and_list_count_match(monkeypatch):
     cards = fncharts.cards("u", "unused", lambda real: "f" * 32, enabled=["qq-hot"])
     assert cards[0]["trackCount"] == 97
     assert client.get("/music/api/v1/playlist/detail", params={"guid": fake}).json()["data"]["trackCount"] == 97
+
+
+def test_qq_chart_open_does_not_wait_for_match_worker(monkeypatch):
+    """榜单详情与列表不等待后台匹配完成，打开即返回当前快照，避免转圈。"""
+    from fastapi.testclient import TestClient
+    from proxy import app as proxy_app
+
+    tracks = [_track(i, f"曲{i}") for i in range(1, 21)]
+    monkeypatch.setattr(fncharts, "tracks_for", lambda *a, **k: (tracks, "热歌"))
+    busy_calls: list[str] = []
+    monkeypatch.setattr(
+        fncharts, "qq_chart_busy",
+        lambda cid: (busy_calls.append(cid), True)[1],
+    )
+    monkeypatch.setattr(fncharts, "qq_chart_count", lambda *a: 100)
+    monkeypatch.setattr(proxy_app, "build_online_track", lambda it: dict(it))
+    monkeypatch.setattr(proxy_app, "register_online_meta", lambda objs: None)
+    monkeypatch.setattr(proxy_app, "_schedule_local_prewarm", lambda objs: None)
+    monkeypatch.setattr(proxy_app, "_schedule_chart_warmup", lambda *a, **k: None)
+
+    async def fake_auth(request, client):
+        return True, "u-test", None
+
+    async def fake_hint(objs):
+        return None
+
+    monkeypatch.setattr(proxy_app, "_probe_upstream_auth", fake_auth)
+    monkeypatch.setattr(proxy_app, "mark_local_hint_on_tracks", fake_hint)
+    fake = proxy_app.fake_official_guid("fnchart:qq-hot")
+    with TestClient(proxy_app.app) as client:
+        detail = client.get("/music/api/v1/playlist/detail", params={"guid": fake})
+        listing = client.get("/music/api/v1/track/playlist-detail/list",
+                             params={"playlistGUID": fake, "page": 1, "size": 30})
+    assert detail.status_code == 200 and listing.status_code == 200
+    assert busy_calls == [], "打开榜单不应等待后台匹配 worker"
+    assert len(listing.json()["data"]["list"]) == 20
