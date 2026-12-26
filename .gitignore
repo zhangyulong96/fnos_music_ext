@@ -32,7 +32,6 @@ __pycache__/
 .pytest_cache/
 .zcode/
 .agents/
-AGENTS.md
 # 需求文档仅作本地协作依据，不纳入版本管理
 REQUIREMENTS.md
 *.part

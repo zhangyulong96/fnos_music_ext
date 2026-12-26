@@ -551,6 +551,91 @@ def qq_chart_busy(cid: str) -> bool:
         return bool(worker is not None and worker.is_alive())
 
 
+def _qq_background_refresh(cid: str, topid: int, default_name: str,
+                           cached_raw: list[dict], cached_name: str,
+                           fallback: list[dict]) -> None:
+    """后台刷新单个 QQ 榜单：先拉最新榜单，再走已有匹配流水线。
+
+    请求路径永远不等 QQ 网络（单次 _qq_hot 最多 8s+6s），只消费内存/磁盘快照；
+    刷新结果由 _qq_match_worker 增量写入 _QQ_MATCHED_MAP 并落盘。
+    """
+    with _LOCK:
+        worker = _QQ_WORKER_MAP.get(cid)
+        if worker is not None and worker.is_alive():
+            return
+
+    def _run():
+        raw, name = _qq_hot(topid)
+        if not raw:
+            raw, name = cached_raw, cached_name
+        if raw:
+            _qq_match_worker(raw, name or default_name, cid, fallback)
+
+    try:
+        t = threading.Thread(target=_run, daemon=True, name=f"qq-refresh-{cid}")
+        with _LOCK:
+            _QQ_WORKER_MAP[cid] = t
+        t.start()
+    except Exception:
+        with _LOCK:
+            _QQ_WORKER_MAP.pop(cid, None)
+
+
+def _qq_snapshot(cid: str = "qq-hot") -> tuple[list[dict], str]:
+    """请求路径专用：只读内存/磁盘快照，过期缓存在后台刷新，不同步等 QQ 网络。"""
+    topid = _qq_topid(cid)
+    default_name = QQ_TOPNAMES.get(topid, f"QQ 榜单 {topid}")
+    now = time.time()
+    with _LOCK:
+        matched = _QQ_MATCHED_MAP.get(cid, [])
+        ts = _QQ_MATCH_TS_MAP.get(cid, 0.0)
+        if matched and now - ts < _QQ_TTL:
+            return list(matched), default_name
+    disk = _qq_chart_load(cid)
+    raw: list[dict] = []
+    name = default_name
+    fallback: list[dict] = list(matched)
+    if disk:
+        raw = disk.get("raw") or []
+        name = disk.get("name") or default_name
+        d_matched = disk.get("matched") or []
+        d_ts = float(disk.get("ts") or 0.0)
+        d_cover = str(disk.get("cover") or "")
+        with _LOCK:
+            if raw:
+                _QQ_COUNT_MAP[cid] = len(raw)
+            if d_cover:
+                _QQ_COVER_MAP[topid] = d_cover
+        if d_matched and d_ts and now - d_ts < _QQ_TTL and d_cover:
+            with _LOCK:
+                _QQ_MATCHED_MAP[cid] = d_matched
+                _QQ_MATCH_TS_MAP[cid] = d_ts
+            return list(d_matched), name
+        if not fallback:
+            fallback = list(d_matched)
+        with _LOCK:
+            _QQ_MATCHED_MAP[cid] = list(fallback)
+            _QQ_MATCH_TS_MAP[cid] = 0.0
+    _qq_background_refresh(cid, topid, default_name, raw, name, fallback)
+    return list(_QQ_MATCHED_MAP.get(cid) or []), name
+
+
+def warm_all_charts() -> None:
+    """服务启动时错峰预热 QQ 榜单，让首个界面请求直接命中内存快照。"""
+    ids = [c["id"] for c in catalog()
+           if c["id"] == "qq-hot" or str(c["id"]).startswith("qq-top:")]
+
+    def _run():
+        for cid in ids:
+            try:
+                _qq_snapshot(cid)
+            except Exception:  # noqa: BLE001 — 预热失败不影响服务
+                pass
+            time.sleep(2.0)
+
+    threading.Thread(target=_run, daemon=True, name="qq-chart-warmup").start()
+
+
 def tracks_for(chart_id: str, user_guid: str, db_path: str) -> tuple[list[dict], str]:
     """返回 (曲目列表, 榜单名称)；本地条目已是客户端形态，在线条目需 app.py 转换。"""
     if chart_id.startswith("qqpl:"):
@@ -561,7 +646,7 @@ def tracks_for(chart_id: str, user_guid: str, db_path: str) -> tuple[list[dict],
     now = time.time()
     ttl = _QQ_TTL if (chart_id == "qq-hot" or chart_id.startswith("qq-top:")) else _TTL
     if chart_id == "qq-hot" or chart_id.startswith("qq-top:"):
-        return _qq_resolved(chart_id)
+        return _qq_snapshot(chart_id)
     with _LOCK:
         hit = _CACHE.get(chart_id)
         if hit and now - hit[0] < ttl and (chart_id != "online-hot" or hit[1]):
@@ -571,7 +656,7 @@ def tracks_for(chart_id: str, user_guid: str, db_path: str) -> tuple[list[dict],
     elif chart_id == "online-hot":
         tracks, name = _online_hot(user_guid), "在线热榜"
     elif chart_id == "qq-hot":
-        tracks, name = _qq_resolved()
+        tracks, name = _qq_snapshot()
     else:
         return [], ""
     if tracks:
@@ -611,7 +696,7 @@ def cards(user_guid: str, db_path: str, fake_guid_fn, enabled: list[str] | None 
                 })
                 continue
             if c["id"] == "qq-hot" or str(c["id"]).startswith("qq-top:"):
-                _qq_resolved(c["id"])  # 确保后台匹配已启动
+                _qq_snapshot(c["id"])  # 只读快照，过期在后台刷新
                 fake = fake_guid_fn(GUID_PREFIX + c["id"])
                 cover = ("track_" + fake) if qq_cover_url(c["id"]) else ""
                 out.append({

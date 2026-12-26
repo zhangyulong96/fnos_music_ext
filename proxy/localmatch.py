@@ -27,6 +27,7 @@ _FAULTS: dict[str, tuple[str, int, float, float]] = {}   # guid -> (path, size, 
 _SERVED: dict[str, tuple[str, int, float, float]] = {}   # guid -> (path, size, mtime, until)
 _PROBE_OK: dict[tuple[str, int, float], dict] = {}
 _DB_STAMP: dict[str, tuple] = {}          # db_path -> (size, mtime_ns, wal, shm)
+_DB_TITLE_INDEX: dict[str, tuple[tuple | None, dict[str, list[dict]]]] = {}
 
 # 歌手分隔符：中西文常见并列写法；& 不拆（乐队名常含 &，误拆会造成错误命中）
 _ARTIST_SPLIT_RE = re.compile(
@@ -308,48 +309,64 @@ def cached_hit(guid: str) -> "dict | None":
     return dict(match)
 
 
-def resolve_many(needles: dict[str, tuple[str, str, str]], db_path: str) -> dict[str, dict]:
-    """批量按规范化歌名+完整歌手集合匹配可播本地文件；返回 {key: match}。
-
-    单次只读扫描官方曲库，复用 _select_candidate 的同一复核/优选规则，
-    保证列表「本地已有」提示与本地优先播放命中同一条本地文件。
-    """
-    titles = {title_key(str(values[0] or "")) for values in needles.values() if values}
-    titles.discard("")
-    if not titles:
+def _title_index(db_path: str) -> dict[str, list[dict]]:
+    """按规范化歌名分组的本地曲库内存索引；库指纹变化时才重建。"""
+    if not db_path or not os.path.exists(db_path):
         return {}
     with _privileged_read():
-        if not db_path or not os.path.exists(db_path):
-            return {}
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
-        con.row_factory = sqlite3.Row
-        con.create_function("local_title", 1, title_key, deterministic=True)
+        stamp = _db_stamp(db_path)
+        with _LOCK:
+            cached = _DB_TITLE_INDEX.get(db_path)
+            if cached is not None and cached[0] == stamp and stamp is not None:
+                return cached[1]
         try:
-            placeholders = ",".join("?" for _ in titles)
-            rows = [dict(row) for row in con.execute(
-                f"""SELECT t.id, t.guid, t.title, t.duration_ms,
-                           af.path, af.size, af.suffix,
-                           al.name AS album,
-                           (SELECT GROUP_CONCAT(a.name, char(31))
-                              FROM track_artist ta JOIN artist a ON a.id = ta.artist_id
-                             WHERE ta.track_id = t.id) AS artist_values
-                      FROM track t
-                      JOIN audio_file af ON af.id = t.audio_file_id
-                      LEFT JOIN album al ON al.id = t.album_id
-                     WHERE local_title(t.title) IN ({placeholders})
-                       AND t.is_audio_file_deleted = 0
-                       AND t.is_admin_deleted = 0
-                       AND t.is_cue = 0
-                       AND af.is_physical_file_deleted = 0""",
-                tuple(sorted(titles)))]
-        except sqlite3.Error:
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+            con.row_factory = sqlite3.Row
+            con.create_function("local_title", 1, title_key, deterministic=True)
+            try:
+                rows = [dict(row) for row in con.execute(
+                    """SELECT t.id, t.guid, t.title, t.duration_ms,
+                              af.path, af.size, af.suffix,
+                              al.name AS album,
+                              (SELECT GROUP_CONCAT(a.name, char(31))
+                                 FROM track_artist ta JOIN artist a ON a.id = ta.artist_id
+                                WHERE ta.track_id = t.id) AS artist_values
+                         FROM track t
+                         JOIN audio_file af ON af.id = t.audio_file_id
+                         LEFT JOIN album al ON al.id = t.album_id
+                        WHERE t.is_audio_file_deleted = 0
+                          AND t.is_admin_deleted = 0
+                          AND t.is_cue = 0
+                          AND af.is_physical_file_deleted = 0"""
+                )]
+            except sqlite3.Error:
+                return {}
+            finally:
+                con.close()
+        except Exception:  # noqa: BLE001 — 曲库不可用时静默降级
             return {}
-        finally:
-            con.close()
-    # 复用 _select_candidate：其仅依赖 Python 侧规范化与文件可读性
     by_title: dict[str, list[dict]] = {}
     for row in rows:
         by_title.setdefault(title_key(row.get("title") or ""), []).append(row)
+    with _LOCK:
+        if len(_DB_TITLE_INDEX) >= 8:
+            _DB_TITLE_INDEX.clear()
+        _DB_TITLE_INDEX[db_path] = (stamp, by_title)
+    return by_title
+
+
+def resolve_many(needles: dict[str, tuple[str, str, str]], db_path: str) -> dict[str, dict]:
+    """批量按规范化歌名+完整歌手集合匹配可播本地文件；返回 {key: match}。
+
+    曲库按规范化歌名建成内存索引（库指纹变化才重建），请求期零 SQLite 查询，
+    保证列表「本地已有」提示与本地优先播放命中同一条本地文件。
+    """
+    if not needles:
+        return {}
+    by_title = _title_index(db_path)
+    if not by_title:
+        return {}
+    # 复用 _select_candidate：其仅依赖 Python 侧规范化与文件可读性
     out: dict[str, dict] = {}
     for key, values in needles.items():
         if not values or len(values) < 2:

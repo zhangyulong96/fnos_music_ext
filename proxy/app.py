@@ -5369,6 +5369,8 @@ def merge_online_tracks(
 
 
 _FAKE_GUID_REVERSE: dict[str, str] = {}
+_FAKE_GUID_FORWARD: dict[str, str] = {}
+_FAKE_GUID_FORWARD_MAX = 65536
 _REGISTRY_WARMED = False
 _FAKE_GUID_REGISTRY_PATH = (
     os.environ.get("FNMUSIC_FAKE_GUID_REGISTRY", "").strip()
@@ -5443,6 +5445,7 @@ def _load_fake_guid_registry_persisted(force: bool = False) -> int:
             if fake not in _FAKE_GUID_REVERSE:
                 _FAKE_GUID_REVERSE[fake] = real
                 restored += 1
+            _FAKE_GUID_FORWARD[real] = fake
         _FAKE_GUID_PERSIST_COUNT = len(entries)
         if len(lines) > _FAKE_GUID_PERSIST_MAX:
             try:
@@ -5478,6 +5481,13 @@ def fake_official_guid(real_guid: str) -> str:
     客户端自身持有的一致，因此所有下发的在线 id 必须统一伪装成官方形态。
     """
     fake = hashlib.md5(f"fnmusic-ext::{real_guid}".encode()).hexdigest()
+    cached = _FAKE_GUID_FORWARD.get(real_guid)
+    if cached == fake and _FAKE_GUID_REVERSE.get(fake) == real_guid:
+        return fake
+    if len(_FAKE_GUID_FORWARD) >= _FAKE_GUID_FORWARD_MAX:
+        _FAKE_GUID_FORWARD.clear()
+        _FAKE_GUID_FORWARD.update({real: fid for fid, real in _FAKE_GUID_REVERSE.items()})
+    _FAKE_GUID_FORWARD[real_guid] = fake
     with _FAKE_GUID_PERSIST_LOCK:
         _load_fake_guid_registry_persisted()
         known = _FAKE_GUID_REVERSE.get(fake)
@@ -6012,7 +6022,7 @@ def resolve_real_guid(candidate: str) -> str:
     return candidate
 
 
-def disguise_client_json(obj):
+def disguise_client_json(obj, _memo=None):
     """递归把客户端可见数据里的 online: 前缀 id 全部替换为官方 32-hex 形态。
 
     所有下发出口（搜索/元数据/歌词/收藏/历史/每日推荐曲目）统一伪装；
@@ -6020,21 +6030,28 @@ def disguise_client_json(obj):
     coverId 按官方惯例带 track_ 前缀；字符串内嵌的 guid（如 audioSpec.path）
     一并替换。纯内存变换，不落盘、不触碰官方库，restore 后自然消失。
     """
+    if _memo is None:
+        _memo = {}
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
             if isinstance(v, str) and v.startswith("online:"):
                 if k in ("coverId", "cover_id"):
-                    out[k] = "track_" + fake_official_guid(v)
+                    key = "track:" + v
+                    if key not in _memo:
+                        _memo[key] = "track_" + fake_official_guid(v)
+                    out[k] = _memo[key]
                 else:
-                    out[k] = fake_official_guid(v)
+                    if v not in _memo:
+                        _memo[v] = fake_official_guid(v)
+                    out[k] = _memo[v]
             else:
-                out[k] = disguise_client_json(v)
+                out[k] = disguise_client_json(v, _memo)
         return out
     if isinstance(obj, list):
-        return [disguise_client_json(x) for x in obj]
+        return [disguise_client_json(x, _memo) for x in obj]
     if isinstance(obj, str):
-        return _ONLINE_ID_RE.sub(lambda m: fake_official_guid(m.group(0)), obj)
+        return _ONLINE_ID_RE.sub(lambda m: _memo.setdefault(m.group(0), fake_official_guid(m.group(0))), obj)
     return obj
 
 
@@ -7217,6 +7234,9 @@ async def lifespan(fastapi_app: FastAPI):
         except (ValueError, OSError):
             logger.warning("网易账号歌单用户名单未初始化，将重试")
         await _try_migrate_public_playlist_users()
+        await asyncio.to_thread(ensure_registry_warm)
+        if CONF.get("recommend_hot"):
+            await asyncio.to_thread(fncharts.warm_all_charts)
 
     sweeper_task = None
     log_task = None
@@ -14646,6 +14666,8 @@ def build_favorite_track_obj(
 async def _probe_upstream_auth(request: Request, client: httpx.AsyncClient) -> tuple[bool, str, Response | None]:
     """向上游探测用户是否已登录。复用当前请求 headers。
     返回 (is_authed, user_guid, error_response)。
+    不缓存身份结果：同一认证头在不同会话/用户切换时上游 /user/me 可能变化，
+    缓存会造成收藏态跨用户串号；该探测走本地 upstream socket，本身是毫秒级。
     """
     headers = copy_incoming_headers(request)
     # 飞牛服务端校验 authx 与请求路径匹配，探测 /user/me 时需重签路径签名，避免复用原接口签名触发误判
@@ -15372,7 +15394,7 @@ def _mark_liked_response_fetched(user_guid: str, bundle: dict) -> None:
 
 
 async def _peek_daily_bundle(request: Request, user_guid: str, kind: str = "daily") -> dict:
-    """歌单列表用：有缓存立刻返回；否则等渐进 checkpoint，最多 2s，超时仍返回占位歌单。"""
+    """歌单列表用：有缓存立刻返回；否则仅触发后台生成，不阻塞首屏（毫秒级）。"""
     if kind not in _recommend_injectable_kinds(user_guid):
         # 开关关闭或身份探测失败（shared）的个性化 daily：注入与生成一并跳过
         return dailyrec.empty_daily_bundle(user_guid, kind)
@@ -15391,7 +15413,7 @@ async def _peek_daily_bundle(request: Request, user_guid: str, kind: str = "dail
     cached = dailyrec.load_daily_cache(user_guid, day, kind)
     if cached and cached.get("tracks"):
         return cached
-    return await _wait_progressive_bundle(request, user_guid, kind, timeout_s=2.0)
+    return await _wait_progressive_bundle(request, user_guid, kind, timeout_s=0.05)
 
 
 async def _load_daily_bundle(request: Request, user_guid: str, kind: str = "daily") -> dict:
@@ -15790,7 +15812,14 @@ async def playlist_list(request: Request):
         fn_enabled.append("local-top")
     kinds = [k for k in _recommend_injectable_kinds(user_guid) if k not in ("hot", "daily")]
     nm_on = _netease_account_playlist_allowed(user_guid)
-    fn_cards = fncharts.cards(user_guid, str(CONF.get('music_db') or dailyrec.music_db_path()), fake_official_guid, enabled=fn_enabled)
+    # fncharts.cards 会在榜单缓存过期时同步请求 QQ 榜单（8s+6s），
+    # 放进线程池避免阻塞事件循环，否则同批首页透传请求（track/list、
+    # initialization/state 等）会一起排队数秒。
+    fn_cards = await asyncio.to_thread(
+        fncharts.cards, user_guid,
+        str(CONF.get('music_db') or dailyrec.music_db_path()),
+        fake_official_guid, enabled=fn_enabled,
+    )
     if not kinds and not nm_on and not fn_cards:
         # 推荐开关全关（或 shared 会话无任何可注入类型）且账号歌单关闭：不注入
         return JSONResponse(content=envelope, headers=headers)
@@ -15890,13 +15919,12 @@ async def playlist_detail(request: Request):
         if not is_authed:
             return auth_resp or JSONResponse(content={"code": -1, "msg": "unauthorized", "data": None}, status_code=401)
         fn_id = fn_entry["id"]
-        tracks, name = fncharts.tracks_for(fn_id, user_guid, str(CONF.get("music_db") or dailyrec.music_db_path()))
-        if str(fn_id).startswith("qq-"):
-            for _ in range(30):
-                if not fncharts.qq_chart_busy(fn_id):
-                    break
-                await asyncio.sleep(0.5)
-                tracks, name = fncharts.tracks_for(fn_id, user_guid, str(CONF.get("music_db") or dailyrec.music_db_path()))
+        tracks, name = await asyncio.to_thread(
+            fncharts.tracks_for, fn_id, user_guid,
+            str(CONF.get("music_db") or dailyrec.music_db_path()),
+        )
+        # QQ 榜单可播匹配与直链/歌词预热均在后台进行：详情页立即返回当前快照，
+        # 不等待 _qq_match_worker 完成（此前最多阻塞 15s，点进榜单一直转圈）。
         cover = ""
         fn_fake = fake_official_guid(guid)
         if fn_id == "qq-hot" or str(fn_id).startswith("qq-top:"):
@@ -16110,9 +16138,11 @@ def _schedule_chart_warmup(request: Request, objs: list[dict]) -> None:
         return
 
     async def _run():
+        # 与列表响应错开，避免预热 HTTP 请求抢占界面请求的事件循环
+        await asyncio.sleep(0.3)
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.post(url, json={"ids": ids[:60]},
+                resp = await client.post(url, json={"ids": ids[:30]},
                                          headers={"X-Internal-Token": token})
                 if resp.status_code != 200:
                     logger.warning("榜单预热被拒: status=%s", resp.status_code)
@@ -16139,7 +16169,10 @@ def _schedule_local_prewarm(objs: list[dict]) -> None:
         return
 
     async def _run():
-        sem = asyncio.Semaphore(4)
+        # 后台预热不能抢占界面请求：延迟首屏渲染窗口后再以低并发分批探测，
+        # 只覆盖首屏可见曲目，其余在点播/信息弹窗时按需探测。
+        await asyncio.sleep(0.3)
+        sem = asyncio.Semaphore(2)
 
         async def _one(match):
             async with sem:
@@ -16147,9 +16180,10 @@ def _schedule_local_prewarm(objs: list[dict]) -> None:
                     await asyncio.to_thread(localmatch.probe_audio, match)
                 except Exception:  # noqa: BLE001 — 后台预热不影响播放
                     pass
+                await asyncio.sleep(0.01)
 
         try:
-            await asyncio.gather(*(_one(m) for m in matches[:100]))
+            await asyncio.gather(*(_one(m) for m in matches[:30]))
         except Exception as exc:
             logger.debug("local prewarm failed: %s", exc)
 
@@ -16175,22 +16209,21 @@ async def playlist_track_list(request: Request):
         is_authed, user_guid, auth_resp = await _probe_upstream_auth(request, upstream_client)
         if not is_authed and auth_resp is not None:
             return auth_resp
-        tracks, _name = fncharts.tracks_for(fn_entry["id"], user_guid, str(CONF.get("music_db") or dailyrec.music_db_path()))
+        tracks, _name = await asyncio.to_thread(
+            fncharts.tracks_for, fn_entry["id"], user_guid,
+            str(CONF.get("music_db") or dailyrec.music_db_path()),
+        )
         if fn_entry["id"] == "local-top":
             objs = tracks
         else:
-            objs = [build_online_track(it) for it in tracks]
-            register_online_meta(objs)
+            def _build_chart_vo():
+                built = [build_online_track(it) for it in tracks]
+                register_online_meta(built)
+                return built
+            objs = await asyncio.to_thread(_build_chart_vo)
             await mark_local_hint_on_tracks(objs)
-        if str(fn_entry["id"]).startswith("qq-"):
-            for _ in range(30):
-                if not fncharts.qq_chart_busy(fn_entry["id"]):
-                    break
-                await asyncio.sleep(0.5)
-                tracks, _name = fncharts.tracks_for(fn_entry["id"], user_guid, "")
-                objs = [build_online_track(it) for it in tracks]
-                register_online_meta(objs)
-                await mark_local_hint_on_tracks(objs)
+        # QQ 榜单匹配在后台线程持续写入 _QQ_MATCHED_MAP 与磁盘缓存；列表只读当前
+        # 快照立即下发，预热由 _schedule_local_prewarm / _schedule_chart_warmup 后台接管。
         _schedule_local_prewarm(objs)
         try:
             page = max(int(request.query_params.get("page") or 1), 1)
