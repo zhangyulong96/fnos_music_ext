@@ -76,6 +76,7 @@ try:
     from . import nmplaylists as nmpl
     from . import publicplaylists as pubpl
     from . import fncharts
+    from . import play_stats
     from . import playlistsearch
     from . import transcode as tc
     from . import playback_cache as pbc
@@ -112,6 +113,7 @@ except ImportError:  # uvicorn --app-dir proxy
     import nmplaylists as nmpl  # type: ignore
     import publicplaylists as pubpl  # type: ignore
     import fncharts as fncharts  # type: ignore
+    import play_stats as play_stats  # type: ignore
     import playlistsearch  # type: ignore
     import transcode as tc  # type: ignore
     import playback_cache as pbc  # type: ignore
@@ -407,6 +409,7 @@ CONF = {
     "dl_quality": (os.environ.get("FNMUSIC_DL_QUALITY") or "app").strip().lower(),
     "recommend_hot": os.environ.get("FNMUSIC_RECOMMEND_HOT", "true").lower() in ("true", "1", "yes"),
     "recommend_daily": os.environ.get("FNMUSIC_RECOMMEND_DAILY", "true").lower() in ("true", "1", "yes"),
+    "play_stats_enabled": os.environ.get("FNMUSIC_PLAY_STATS_ENABLED", "true").lower() in ("true", "1", "yes"),
     "public_playlists_enabled": os.environ.get("FNMUSIC_PUBLIC_PLAYLISTS_ENABLED", "false").lower() in ("true", "1", "yes"),
     "public_playlists_sync_all": os.environ.get("FNMUSIC_PUBLIC_PLAYLISTS_SYNC_ALL", "false").lower() in ("true", "1", "yes"),
     "public_playlists_selection": os.environ.get("FNMUSIC_PUBLIC_PLAYLISTS_SELECTION", ""),
@@ -786,6 +789,7 @@ _ENV_WATCH_KEYS: dict[str, tuple[str, str]] = {
     "FNMUSIC_SCAN_COOLDOWN_S": ("scan_cooldown_s", "scan_cooldown"),
     "FNMUSIC_RECOMMEND_HOT": ("recommend_hot", "bool"),
     "FNMUSIC_RECOMMEND_DAILY": ("recommend_daily", "bool"),
+    "FNMUSIC_PLAY_STATS_ENABLED": ("play_stats_enabled", "bool"),
     "FNMUSIC_PUBLIC_PLAYLISTS_ENABLED": ("public_playlists_enabled", "bool"),
     "FNMUSIC_PUBLIC_PLAYLISTS_SYNC_ALL": ("public_playlists_sync_all", "bool"),
     "FNMUSIC_PUBLIC_PLAYLISTS_SELECTION": ("public_playlists_selection", "str"),
@@ -5969,6 +5973,8 @@ def ensure_registry_warm() -> None:
     try:
         for c in list(fncharts.catalog()) + list(fncharts._qqpl_catalog()):
             fake_official_guid(fncharts.GUID_PREFIX + str(c["id"]))
+        for cid in play_stats.CARD_IDS:
+            fake_official_guid(play_stats.GUID_PREFIX + cid)
     except Exception as e:
         logger.debug("fncharts fake guid warm failed: %s", type(e).__name__)
     for directory in (CONF.get("fav_dir") or os.path.join(_HOME, "online_favorites"),
@@ -7237,6 +7243,9 @@ async def lifespan(fastapi_app: FastAPI):
         await asyncio.to_thread(ensure_registry_warm)
         if CONF.get("recommend_hot"):
             await asyncio.to_thread(fncharts.warm_all_charts)
+        if play_stats.enabled(CONF):
+            play_stats.start_background(
+                lambda: str(CONF.get("music_db") or dailyrec.music_db_path()))
 
     sweeper_task = None
     log_task = None
@@ -14310,6 +14319,8 @@ async def static_cover(request: Request, subpath: str = ""):
             if response is not None:
                 return response
         return _placeholder_cover_response(guid)
+    if play_stats.entry_from_guid(resolve_real_guid(guid)):
+        return _placeholder_cover_response(guid)
     playlist_kind = dailyrec.online_playlist_kind(guid)
     if playlist_kind:
         upstream_client = get_upstream_client(request.app)
@@ -15820,7 +15831,9 @@ async def playlist_list(request: Request):
         str(CONF.get('music_db') or dailyrec.music_db_path()),
         fake_official_guid, enabled=fn_enabled,
     )
-    if not kinds and not nm_on and not fn_cards:
+    stat_cards = (play_stats.cards(user_guid, fake_official_guid)
+                  if play_stats.enabled(CONF) else [])
+    if not kinds and not nm_on and not fn_cards and not stat_cards:
         # 推荐开关全关（或 shared 会话无任何可注入类型）且账号歌单关闭：不注入
         return JSONResponse(content=envelope, headers=headers)
 
@@ -15877,9 +15890,10 @@ async def playlist_list(request: Request):
         it for it in official
         if not (isinstance(it, dict) and dailyrec.is_recommend_playlist_guid(str(it.get("guid") or "")))
     ]
-    data["list"] = recs + fn_cards + nm_cards + official
+    data["list"] = recs + fn_cards + stat_cards + nm_cards + official
     total = data.get("total")
-    data["total"] = (total if isinstance(total, int) else len(official)) + len(recs) + len(fn_cards) + len(nm_cards)
+    data["total"] = ((total if isinstance(total, int) else len(official))
+                     + len(recs) + len(fn_cards) + len(stat_cards) + len(nm_cards))
     response = JSONResponse(content=envelope, headers=headers)
     if consumed_liked is not None:
         _mark_liked_response_fetched(user_guid, consumed_liked)
@@ -15951,6 +15965,20 @@ async def playlist_detail(request: Request):
             "isDaily": False,
         }
         return JSONResponse(content={"code": 0, "msg": "ok", "data": card})
+    stat_entry = play_stats.entry_from_guid(guid)
+    if stat_entry:
+        is_authed, user_guid, auth_resp = await _probe_upstream_auth(request, get_upstream_client(request.app))
+        if not is_authed:
+            return auth_resp or JSONResponse(content={"code": -1, "msg": "unauthorized", "data": None}, status_code=401)
+        _tracks, name = await asyncio.to_thread(
+            play_stats.tracks_for, stat_entry["id"], user_guid,
+            str(CONF.get("music_db") or dailyrec.music_db_path()),
+        )
+        ts = int(time.time())
+        return JSONResponse(content={"code": 0, "msg": "ok", "data": {
+            "guid": fake_official_guid(guid), "name": name, "coverId": "",
+            "createdAt": ts, "updatedAt": ts, "trackCount": len(_tracks), "isDaily": False,
+        }})
     public_entry = pubpl.entry_from_guid(guid) or pubpl.entry_from_guid(resolve_real_guid(guid))
     if public_entry:
         is_authed, user_guid, auth_resp = await _probe_upstream_auth(request, get_upstream_client(request.app))
@@ -16246,6 +16274,46 @@ async def playlist_track_list(request: Request):
             fn_entry["id"], page, size, fncharts.qq_chart_count(fn_entry["id"]),
             len(objs), len(objs[start:start + size]),
         )
+        return JSONResponse(content=disguise_client_json({
+            "code": 0, "msg": "ok",
+            "data": {"list": objs[start:start + size], "total": len(objs), "sort": request.query_params.get("sort") or ""},
+        }))
+    stat_entry = play_stats.entry_from_guid(guid)
+    if stat_entry:
+        upstream_client = get_upstream_client(request.app)
+        is_authed, user_guid, auth_resp = await _probe_upstream_auth(request, upstream_client)
+        if not is_authed:
+            return auth_resp or JSONResponse(content={"code": -1, "msg": "unauthorized", "data": None}, status_code=401)
+        tracks, _name = await asyncio.to_thread(
+            play_stats.tracks_for, stat_entry["id"], user_guid,
+            str(CONF.get("music_db") or dailyrec.music_db_path()),
+        )
+        objs = []
+        for it in tracks:
+            g = str(it.get("guid") or "")
+            if it.get("origin") == "local" and isinstance(it.get("local_row"), dict):
+                try:
+                    objs.append(dailyrec.build_local_track(it["local_row"]))
+                except Exception as e:
+                    logger.warning("play stats local track build failed: %s", e)
+            elif g:
+                objs.append(build_online_track(it))
+        if objs:
+            register_online_meta(objs)
+            await mark_local_hint_on_tracks(objs)
+        try:
+            page = max(int(request.query_params.get("page") or 1), 1)
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            size = int(request.query_params.get("size") or 50)
+        except (TypeError, ValueError):
+            size = 50
+        if size == -1:
+            size = max(len(objs), 1)
+        if size < 1:
+            size = 50
+        start = (page - 1) * size
         return JSONResponse(content=disguise_client_json({
             "code": 0, "msg": "ok",
             "data": {"list": objs[start:start + size], "total": len(objs), "sort": request.query_params.get("sort") or ""},
@@ -18826,6 +18894,7 @@ async def event_report(request: Request):
     events = body.get("events") if isinstance(body, dict) else None
     online_plays: list[tuple[str, dict]] = []
     other_events: list = []
+    recorded_plays: list[tuple[str, str, dict]] = []
     if isinstance(events, list):
         for ev in events:
             if not isinstance(ev, dict):
@@ -18925,8 +18994,15 @@ async def event_report(request: Request):
                     if duration_s:
                         snapshot["duration_s"] = duration_s
                     dailyrec.record_online_play(user_guid, guid, snapshot)
+                    if play_stats.enabled(CONF):
+                        recorded_plays.append((user_guid, guid, snapshot))
         elif auth_resp is not None and not other_events:
             return auth_resp
+    if recorded_plays and play_stats.enabled(CONF):
+        def _record_all():
+            for ug, g, sn in recorded_plays:
+                play_stats.record_play(ug, g, sn)
+        await asyncio.to_thread(_record_all)
 
     if other_events:
         headers = copy_incoming_headers(request)
@@ -18947,6 +19023,21 @@ async def event_report(request: Request):
             media_type=resp.headers.get("content-type"),
         )
     return JSONResponse(content={"code": 0, "msg": "ok", "data": None})
+
+
+@app.get("/music/api/v1/play-stats/summary")
+async def play_stats_summary(request: Request):
+    if not play_stats.enabled(CONF):
+        return JSONResponse(content={"code": -1, "msg": "play stats disabled", "data": None})
+    upstream_client = get_upstream_client(request.app)
+    is_authed, user_guid, auth_resp = await _probe_upstream_auth(request, upstream_client)
+    if not is_authed:
+        return auth_resp or JSONResponse(content={"code": -1, "msg": "unauthorized", "data": None}, status_code=401)
+    data = await asyncio.to_thread(
+        play_stats.summary, user_guid,
+        str(CONF.get("music_db") or dailyrec.music_db_path()),
+    )
+    return JSONResponse(content={"code": 0, "msg": "ok", "data": data})
 
 
 @app.get("/music/api/v1/play-history/list")
