@@ -7246,6 +7246,16 @@ async def lifespan(fastapi_app: FastAPI):
         if play_stats.enabled(CONF):
             play_stats.start_background(
                 lambda: str(CONF.get("music_db") or dailyrec.music_db_path()))
+        # 后台预热本地曲库标题索引与 mutagen 首次导入：
+        # 首个列表/收藏/元数据请求不再承担 SQLite 建索引与 probe 冷启动开销
+        def _warm_local_playback():
+            localmatch._title_index(str(CONF.get("music_db") or dailyrec.music_db_path()))
+            try:
+                import mutagen  # noqa: F401
+            except Exception:
+                pass
+
+        threading.Thread(target=_warm_local_playback, daemon=True).start()
 
     sweeper_task = None
     log_task = None
@@ -15164,9 +15174,13 @@ async def favorite_track_list(request: Request):
         created = _epoch_seconds(it.get("createdAt"))
         obj = build_favorite_track_obj(g, _snapshot_to_info(snapshot) if snapshot else None, created_at=created or None, template=template)
         obj["isFavorite"] = True
-        online_tracks.append(disguise_client_json(obj))
+        online_tracks.append(obj)
         online_stamps.append(created)
+    # 收藏快照停留在收藏时的在线规格；本地后来下载了 FLAC 时刷新为实测格式/码率，
+    # 否则播放页仍显示旧的「原文件 · MP3」。复用 localmatch 内存标题索引，毫秒级。
+    await mark_local_hint_on_tracks(online_tracks)
     register_online_meta(online_tracks)
+    online_tracks = [disguise_client_json(obj) for obj in online_tracks]
 
     # issue #180：在线收藏按收藏时间穿插进官方当前页，新收藏与官方的新收藏一样排在
     # 最前；此前一律接在整页官方条目之后，而且每一页都重复一遍。
@@ -19103,11 +19117,13 @@ async def play_history_list(request: Request):
                 }
         obj = build_favorite_track_obj(guid, info, created_at=int(it.get("playedAt") or time.time()), template=template)
         obj["isFavorite"] = guid in fav_set
-        online_tracks.append(disguise_client_json(obj))
+        online_tracks.append(obj)
 
+    await mark_local_hint_on_tracks(online_tracks)
     seen = {str(x.get("guid")) for x in official if isinstance(x, dict)}
     merged_online = [t for t in online_tracks if t.get("guid") not in seen]
     register_online_meta(merged_online)
+    merged_online = [disguise_client_json(t) for t in merged_online]
     data["list"] = merged_online + official
     official_total = data.get("total")
     if not isinstance(official_total, int):

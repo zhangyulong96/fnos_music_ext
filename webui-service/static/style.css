@@ -711,8 +711,9 @@ body.is-public-reordering #public-selected .public-selected {
 .toast.fail { background: var(--err); color: var(--on-accent); }
 
 /* hidden 兜底：类规则里的 display 会压过 UA 的 [hidden]，逐类补回 */
-.nav-item[hidden], .card[hidden], .subpanel[hidden], .stack[hidden], .btn[hidden], .input[hidden],
-.badge[hidden], .nav-dot[hidden], .nav-group-subs[hidden], .bottom-sub-menu[hidden],
+.nav-item[hidden], .card[hidden], .page[hidden], .dev-only[hidden], .subpanel[hidden], .stack[hidden], .btn[hidden], .input[hidden],
+.badge[hidden], .nav-dot[hidden], .nav-group[hidden], .nav-group-subs[hidden], .bottom-sub-menu[hidden],
+.bottom-nav-group[hidden], .chip-grid[hidden],
 .modal-mask[hidden], .report[hidden], .toast[hidden], .hint[hidden],
 .update-changelog[hidden], .dir-check[hidden], .about-donate-item[hidden],
 .adv-fold[hidden], .radio-list[hidden], .lx-item[hidden], .chip[hidden], .switch-row[hidden],
@@ -817,7 +818,7 @@ body.is-public-reordering #public-selected .public-selected {
 @media (max-width: 351px) {
   :root { --bottom-nav-height: 112px; }
   .bottom-nav { flex-wrap: wrap; }
-  .bottom-nav > .nav-item, .bottom-nav > .bottom-nav-group { flex: 0 0 25%; height: 56px; }
+  .bottom-nav > .nav-item, .bottom-nav > .bottom-nav-group { flex: 1 1 16%; height: 56px; }
   #bottom-storage-menu { left: auto; right: 0; transform: none; }
   #bottom-advanced-menu { left: 0; transform: none; }
 }

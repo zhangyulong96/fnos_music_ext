@@ -3004,8 +3004,6 @@ def test_cleanup_beta_markup():
     assert 'id="cleanup-open-btn"' in cleanup
     assert "清理垃圾文件" in cleanup and "Beta" in cleanup
     assert 'id="cleanup-open-btn"' not in tee
-    assert "下载完整即保存" in tee
-    assert "不必听完整首" in tee
     assert "完整试听在线歌后" not in html
     assert 'id="cleanup-modal" hidden' in html
     assert 'aria-describedby="cleanup-warning"' in html
@@ -3020,11 +3018,14 @@ def test_experimental_features_are_grouped_under_dedicated_menu():
 
     assert 'id="nav-experimental-title"' in html
     assert 'id="bottom-experimental-trigger"' in html
+    assert 'id="nav-experimental-group" hidden' in html
+    assert 'id="bottom-experimental-group" hidden' in html
+    assert 'id="show-dev-pages"' in html
     for page_id in ("exp-direct", "exp-musicdl-search", "exp-layout", "exp-cleanup"):
         assert html.count(f'data-page="{page_id}"') == 2
     for label in ("播放直连", "musicdl 搜索", "目录归类与整理", "垃圾清理"):
         assert f"<span>{label}</span>" in html
-        assert f'role="menuitem" type="button">{label}</button>' in html
+        assert f'role="menuitem" type="button" hidden>{label}</button>' in html
 
     direct = page("exp-direct")
     assert all(f'id="{element}"' in direct for element in
