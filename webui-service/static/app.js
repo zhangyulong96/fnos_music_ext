@@ -586,6 +586,21 @@ $$("[data-page]").forEach((btn) => btn.addEventListener("click", () => switchPag
   }
 });
 
+// 官方音源与实验页面默认隐藏，可在「设置」开启后显示（仅本地浏览器记忆）
+const DEV_PAGES_KEY = "fnmusic_show_dev_pages";
+function applyDevPages(show) {
+  $$(".dev-only").forEach((el) => { el.hidden = !show; });
+}
+const devPagesToggle = $("#show-dev-pages");
+if (devPagesToggle) {
+  devPagesToggle.checked = localStorage.getItem(DEV_PAGES_KEY) === "true";
+  devPagesToggle.addEventListener("change", () => {
+    localStorage.setItem(DEV_PAGES_KEY, devPagesToggle.checked ? "true" : "false");
+    applyDevPages(devPagesToggle.checked);
+  });
+  applyDevPages(devPagesToggle.checked);
+}
+
 // 移动端底导航父项弹子菜单：外点、Escape、focus 返回
 [
   ["#bottom-storage-trigger", "#bottom-storage-menu"],
